@@ -10,14 +10,14 @@ sentences you can now say smoothly.
 ## Features
 
 - **Expression bank from Markdown**: reads your own notes (see `content/sample.md` for the format) and picks up edits when the file changes
-- **Natural model reading**: Azure or OpenAI neural voices, generated once per sentence and cached; click any word to hear it alone, toggle slow speed. Without either key it falls back to the browser's voice, with a voice picker
+- **Natural model reading**: Azure or OpenAI neural voices, generated once per sentence and cached; click a word, or rest the pointer on it for about half a second, to hear it alone (hover can be switched off; it never fires while recording or during the full-sentence reading); toggle slow speed. Without either key it falls back to the browser's voice, with a voice picker
 - **Record and replay**: compare your recording with the model reading
 - **Pronunciation scoring**:
   - with Azure Speech configured: overall, accuracy, fluency, completeness and prosody scores, with mispronounced or skipped words marked
   - without it: a rough score from the browser's speech recognition (Chrome or Safari), which only checks whether each word was understood
 - **Progress**: "said smoothly" count per section, recurring problem words, review queue
 - **Scopes**: top 25, high priority, not yet smooth, due for review, by section, or every sentence containing a problem word
-- **Keyboard**: Space listen, R record/stop, P replay mine, S slow, ← → move
+- **Keyboard**: Space play/pause, Esc stop, R record/stop, P replay mine, S slow, ← → move
 
 A sentence counts as **said smoothly** once it scores 85 or more on two
 different days. Silent recordings are not scored.

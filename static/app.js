@@ -15,6 +15,10 @@ const state = {
   voice: null,
   tts: null,          // "azure" | "openai" | null (browser voice)
   audio: null,        // currently playing model reading
+  playing: null,      // {text, kind} of the reading in progress (audio or browser voice)
+  hoverSpeak: true,   // speak a word when the pointer rests on it
+  hoverTimer: null,
+  wordsPrefetched: null,
   ttsFailed: false,
   token: null,        // {token, region, at}
 };
@@ -129,6 +133,44 @@ function ttsUrl(text) {
 function stopSpeech() {
   if ("speechSynthesis" in window) speechSynthesis.cancel();
   if (state.audio) { state.audio.pause(); state.audio = null; }
+  state.playing = null;
+  updatePlayButton();
+}
+
+function isPaused() {
+  if (!state.playing) return false;
+  if (state.audio) return state.audio.paused && !state.audio.ended;
+  return "speechSynthesis" in window && speechSynthesis.paused;
+}
+
+function updatePlayButton() {
+  const b = $("btn-play");
+  if (!b) return;
+  const sentence = state.playing && state.playing.kind === "sentence";
+  if (sentence && !isPaused()) b.textContent = "❚❚ 暂停";
+  else if (sentence && isPaused()) b.textContent = "▶ 继续";
+  else b.textContent = "▶ 听";
+}
+
+/* Space / play button: play, pause, resume the current sentence */
+function togglePlay() {
+  const item = current();
+  if (!item) return;
+  const p = state.playing;
+  if (p && p.kind === "sentence" && p.text === item.example) {
+    if (state.audio) {
+      if (state.audio.paused) state.audio.play().catch(() => {}); else state.audio.pause();
+    } else if ("speechSynthesis" in window) {
+      if (speechSynthesis.paused) speechSynthesis.resume(); else speechSynthesis.pause();
+    }
+    updatePlayButton();
+    return;
+  }
+  speak(item.example);
+}
+
+function finished(token) {
+  if (state.playing === token) { state.playing = null; state.audio = null; updatePlayButton(); }
 }
 
 function speakBrowser(text, rate) {
@@ -138,26 +180,37 @@ function speakBrowser(text, rate) {
   if (state.voice) u.voice = state.voice;
   u.lang = "en-US";
   u.rate = rate;
+  const token = state.playing;
+  u.onend = () => finished(token);
+  u.onerror = () => finished(token);
   speechSynthesis.speak(u);
+  updatePlayButton();
 }
 
 /* kind: "sentence" or "word" */
 function speak(text, kind = "sentence") {
   stopSpeech();
+  const token = { text, kind };
+  state.playing = token;
   if (state.tts && !state.ttsFailed) {
     const a = new Audio(ttsUrl(text));
+    a.addEventListener("ended", () => finished(token));
+    a.addEventListener("play", updatePlayButton);
+    a.addEventListener("pause", updatePlayButton);
     a.preservesPitch = true;
     a.playbackRate = state.slow ? (kind === "word" ? 0.7 : 0.8) : 1.0;
     state.audio = a;
     const fallback = () => {
       if (state.audio !== a) return;
       state.audio = null;
+      state.playing = token;
       state.ttsFailed = true;
       toast("自然语音暂时不可用，先用浏览器的声音。刷新页面会再试。", 4000);
       speakBrowser(text, browserRate(kind));
     };
     a.addEventListener("error", fallback, { once: true });
     a.play().catch((e) => { if (e.name !== "AbortError") fallback(); });
+    updatePlayButton();
     return;
   }
   speakBrowser(text, browserRate(kind));
@@ -313,17 +366,59 @@ function renderSentence(item, problems) {
     span.textContent = part;
     if (keys.has(stem(part))) span.classList.add("key");
     if (problems && problems.has(wi)) span.classList.add("bad");
-    span.title = "点击单独听";
-    span.addEventListener("click", () => speak(part, "word"));
+    span.title = "点击或停留单独听";
+    span.addEventListener("click", () => { cancelHover(); speak(part, "word"); });
+    span.addEventListener("mouseenter", () => scheduleHover(part, span));
+    span.addEventListener("mouseleave", cancelHover);
     el.appendChild(span);
     wi++;
   }
+}
+
+/* ---------- hover to hear a word ---------- */
+
+const HOVER_DELAY_MS = 450;   // resting time before a word is spoken; passing over does nothing
+
+function hoverAllowed() {
+  if (!state.hoverSpeak || state.recording) return false;
+  // never cut into the full sentence, playing or paused
+  if (state.playing && state.playing.kind === "sentence") return false;
+  return true;
+}
+
+function scheduleHover(word, span) {
+  cancelHover();
+  if (!hoverAllowed()) return;
+  span.classList.add("pending");
+  state.hoverTimer = setTimeout(() => {
+    span.classList.remove("pending");
+    state.hoverTimer = null;
+    if (hoverAllowed()) speak(word, "word");
+  }, HOVER_DELAY_MS);
+  state.hoverSpan = span;
+}
+
+function cancelHover() {
+  if (state.hoverTimer) clearTimeout(state.hoverTimer);
+  state.hoverTimer = null;
+  if (state.hoverSpan) state.hoverSpan.classList.remove("pending");
+  state.hoverSpan = null;
+}
+
+/* make each word's audio ready the first time the pointer enters the sentence */
+function prefetchWords() {
+  const item = current();
+  if (!item || !state.hoverSpeak || !state.tts || state.ttsFailed) return;
+  if (state.wordsPrefetched === item.id) return;
+  state.wordsPrefetched = item.id;
+  for (const w of new Set(tokens(item.example))) fetch(ttsUrl(w)).catch(() => {});
 }
 
 function go(delta) {
   if (state.recording) return;
   if (!state.queue.length) return;
   state.pos = (state.pos + delta + state.queue.length) % state.queue.length;
+  stopSpeech();
   renderCard();
 }
 
@@ -337,6 +432,7 @@ function setRecordButton(on) {
 
 async function startRecording() {
   if (state.recording || !current()) return;
+  cancelHover();
   stopSpeech();
   hideResult();
   let stream;
@@ -684,7 +780,15 @@ function wire() {
   for (const t of document.querySelectorAll(".tab")) t.addEventListener("click", () => switchView(t.dataset.view));
   $("scope").addEventListener("change", (e) => practiseScope(e.target.value));
   $("order").addEventListener("change", (e) => { store.set("order", e.target.value); buildQueue(true); renderCard(); });
-  $("btn-play").addEventListener("click", () => current() && speak(current().example));
+  $("btn-play").addEventListener("click", togglePlay);
+  $("btn-stop").addEventListener("click", stopSpeech);
+  $("sentence").addEventListener("mouseenter", prefetchWords);
+  $("hover-speak").checked = state.hoverSpeak;
+  $("hover-speak").addEventListener("change", (e) => {
+    state.hoverSpeak = e.target.checked;
+    store.set("hoverSpeak", state.hoverSpeak);
+    cancelHover();
+  });
   $("btn-slow").addEventListener("click", () => {
     state.slow = !state.slow;
     $("btn-slow").classList.toggle("on", state.slow);
@@ -710,7 +814,8 @@ function wire() {
     if (e.target.closest("select, input, textarea") || e.metaKey || e.ctrlKey || e.altKey) return;
     if ($("view-practice").hidden) return;
     const k = e.key.toLowerCase();
-    if (k === " ") { e.preventDefault(); if (current()) speak(current().example); }
+    if (k === " ") { e.preventDefault(); togglePlay(); }
+    else if (k === "escape") stopSpeech();
     else if (k === "r") toggleRecording();
     else if (k === "p") playMine();
     else if (k === "s") $("btn-slow").click();
@@ -724,6 +829,7 @@ function wire() {
 }
 
 async function init() {
+  state.hoverSpeak = store.get("hoverSpeak", true);
   wire();
   try {
     const data = await api("/api/items");

@@ -30,6 +30,9 @@
             <option value="shuffle">随机</option>
           </select>
         </label>
+        <label class="check" title="鼠标在单词上停留约半秒就朗读这个词">
+          <input type="checkbox" id="hover-speak"> 悬停发音
+        </label>
         <label id="voice-wrap" hidden>声音
           <select id="voice"></select>
         </label>
@@ -52,7 +55,8 @@
 
       <div class="controls">
         <button class="btn" id="btn-prev" title="上一句（←）">←</button>
-        <button class="btn" id="btn-play" title="听标准发音（空格）">▶ 听</button>
+        <button class="btn play" id="btn-play" title="播放 / 暂停（空格）">▶ 听</button>
+        <button class="btn" id="btn-stop" title="停止，下次从头播（Esc）">■</button>
         <button class="btn toggle" id="btn-slow" title="慢速（S）">慢速</button>
         <button class="btn record" id="btn-record" title="录音 / 停止（R）">● 录音</button>
         <button class="btn" id="btn-mine" title="回放我的录音（P）" disabled>回放我的</button>
@@ -65,7 +69,7 @@
         <p class="result-msg" id="result-msg"></p>
       </section>
 
-      <p class="keys">快捷键：空格 听 · R 录音/停止 · P 回放我的 · S 慢速 · ← → 切换</p>
+      <p class="keys">单词：点击或停留半秒发音 · 快捷键：空格 播放/暂停 · Esc 停止 · R 录音/停止 · P 回放我的 · S 慢速 · ← → 切换</p>
     </section>
 
     <!-- Progress -->
