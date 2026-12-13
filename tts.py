@@ -7,12 +7,16 @@ Providers:
 Each distinct (provider, voice, text) is synthesised once and kept as an mp3.
 """
 
+import array
 import hashlib
+import io
 import json
+import sys
 import threading
 import time
 import urllib.error
 import urllib.request
+import wave
 from pathlib import Path
 from xml.sax.saxutils import escape
 
@@ -65,7 +69,7 @@ def word_input(text):
     return word if word[-1:] in ".!?" else word + "."
 
 
-def azure_speech(text, key, region, voice):
+def azure_speech(text, key, region, voice, pcm=False):
     ssml = (
         "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='en-US'>"
         f"<voice name='{escape(voice)}'>{escape(text)}</voice></speak>"
@@ -76,7 +80,8 @@ def azure_speech(text, key, region, voice):
         {
             "Ocp-Apim-Subscription-Key": key,
             "Content-Type": "application/ssml+xml",
-            "X-Microsoft-OutputFormat": "audio-24khz-96kbitrate-mono-mp3",
+            "X-Microsoft-OutputFormat": (
+                "raw-24khz-16bit-mono-pcm" if pcm else "audio-24khz-96kbitrate-mono-mp3"),
             "User-Agent": "dicta",
         },
     )
@@ -92,15 +97,75 @@ WORD_STYLE = (
 )
 
 
-def openai_speech(text, key, model, voice):
-    body = {"model": model, "voice": voice, "input": text, "response_format": "mp3"}
+def openai_speech(text, key, model, voice, fmt="mp3", instructions=None):
+    body = {"model": model, "voice": voice, "input": text, "response_format": fmt}
     if model.startswith("gpt-"):
-        body["instructions"] = WORD_STYLE if is_single_word(text) else SENTENCE_STYLE
+        body["instructions"] = instructions or SENTENCE_STYLE
     return _post(
         "https://api.openai.com/v1/audio/speech",
         json.dumps(body).encode("utf-8"),
         {"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
     )
+
+
+# ---- checking single-word audio -------------------------------------------
+# Models occasionally return a silent or garbled clip for a one-word input, so
+# words are fetched as raw 16-bit PCM, checked for actual speech, trimmed and
+# stored as WAV. Sentences stay mp3.
+
+SAMPLE_RATE = 24000
+WINDOW = SAMPLE_RATE // 100            # 10 ms
+SPEECH_RMS = 300                       # window loudness that counts as speech
+EDGE_RMS = 60                          # quieter sounds at the edges (an "f", a final "s") still kept
+MIN_SPEECH_SECONDS = 0.12
+PAD_SECONDS = 0.08
+
+
+def _samples(pcm):
+    a = array.array("h")
+    a.frombytes(pcm[: len(pcm) - len(pcm) % 2])
+    if sys.byteorder == "big":
+        a.byteswap()
+    return a
+
+
+def _window_rms(a, start):
+    chunk = a[start:start + WINDOW]
+    if not chunk:
+        return 0.0
+    return (sum(x * x for x in chunk) / len(chunk)) ** 0.5
+
+
+def speech_span(pcm):
+    """(first, last) sample index of speech, or None when the clip is silent."""
+    a = _samples(pcm)
+    rms = [_window_rms(a, i) for i in range(0, len(a), WINDOW)]
+    loud = [k for k, r in enumerate(rms) if r >= SPEECH_RMS]
+    if not loud or len(loud) * WINDOW < MIN_SPEECH_SECONDS * SAMPLE_RATE:
+        return None
+    first, last = loud[0], loud[-1]
+    # widen to the soft sounds on either side of the loud part
+    while first > 0 and rms[first - 1] >= EDGE_RMS:
+        first -= 1
+    while last < len(rms) - 1 and rms[last + 1] >= EDGE_RMS:
+        last += 1
+    return first * WINDOW, min(len(a), (last + 1) * WINDOW)
+
+
+def trimmed_wav(pcm, span):
+    a = _samples(pcm)
+    pad = int(PAD_SECONDS * SAMPLE_RATE)
+    start, end = max(0, span[0] - pad), min(len(a), span[1] + pad)
+    clip = a[start:end]
+    if sys.byteorder == "big":
+        clip.byteswap()
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(SAMPLE_RATE)
+        w.writeframes(clip.tobytes())
+    return buf.getvalue()
 
 
 class Speaker:
@@ -134,7 +199,7 @@ class Speaker:
     def version(self):
         """Changes whenever the provider, voices, models or speaking styles change."""
         c = self.config
-        parts = [self.provider or "-", self.voice or "-", "word3", "s1"]
+        parts = [self.provider or "-", self.voice or "-", "word4", "s1"]
         if self.provider == "openai":
             parts.append(c.OPENAI_TTS_WORD_MODEL)
         return hashlib.sha1("|".join(parts).encode("utf-8")).hexdigest()[:8]
@@ -142,28 +207,58 @@ class Speaker:
     def cache_path(self, text):
         # style version is part of the key so changing the speaking style regenerates audio
         word = is_single_word(text)
-        style = "word3" if word else "s1"
+        style = "word4" if word else "s1"
         voice = self.voice
         if word and self.provider == "openai":
             voice = f"{self.config.OPENAI_TTS_WORD_MODEL}/{self.config.OPENAI_TTS_VOICE}"
         key = f"{self.provider}|{voice}|{style}|{text.strip()}"
         digest = hashlib.sha1(key.encode("utf-8")).hexdigest()
-        return self.cache_dir / f"{digest}.mp3"
+        return self.cache_dir / f"{digest}.{'wav' if word else 'mp3'}"
 
-    def _openai(self, text):
+    def _word_attempts(self, text):
+        """Ways to get a word, best first: (description, callable returning raw PCM)."""
         c = self.config
-        main = lambda: openai_speech(text, c.OPENAI_API_KEY, c.OPENAI_TTS_MODEL, c.OPENAI_TTS_VOICE)
+        if self.provider == "azure":
+            say = lambda: azure_speech(text, c.AZURE_SPEECH_KEY, c.AZURE_SPEECH_REGION,
+                                       c.AZURE_TTS_VOICE, pcm=True)
+            return [("azure", say), ("azure retry", say)]
+        key, voice = c.OPENAI_API_KEY, c.OPENAI_TTS_VOICE
         word_model = c.OPENAI_TTS_WORD_MODEL
-        if not is_single_word(text) or not word_model or word_model == c.OPENAI_TTS_MODEL:
-            return _with_retries(main)
-        try:
-            return _with_retries(lambda: openai_speech(
-                word_input(text), c.OPENAI_API_KEY, word_model, c.OPENAI_TTS_VOICE))
-        except TTSError as exc:
-            # e.g. the chosen voice only exists on the newer model
-            if exc.status in (400, 404):
-                return _with_retries(main)
-            raise
+        classic = lambda: openai_speech(word_input(text), key, word_model, voice, fmt="pcm")
+        styled = lambda: openai_speech(text, key, c.OPENAI_TTS_MODEL, voice, fmt="pcm",
+                                       instructions=WORD_STYLE)
+        attempts = []
+        if word_model and word_model != c.OPENAI_TTS_MODEL:
+            attempts.append((word_model, classic))
+        attempts.append((c.OPENAI_TTS_MODEL, styled))
+        if word_model and word_model != c.OPENAI_TTS_MODEL:
+            attempts.append((word_model + " retry", classic))
+        return attempts
+
+    def _word(self, text):
+        """A checked, trimmed WAV of one word; tries the next way if a clip is silent."""
+        problems = []
+        for name, call in self._word_attempts(text):
+            try:
+                pcm = _with_retries(call)
+            except TTSError as exc:
+                if exc.status in (400, 404):   # e.g. voice not offered by this model
+                    problems.append(f"{name}: {exc}")
+                    continue
+                raise
+            span = speech_span(pcm)
+            if span:
+                return trimmed_wav(pcm, span)
+            problems.append(f"{name}: no speech in the clip")
+        raise TTSError("could not get a usable clip (" + "; ".join(problems) + ")")
+
+    def _sentence(self, text):
+        c = self.config
+        if self.provider == "azure":
+            return _with_retries(lambda: azure_speech(
+                text, c.AZURE_SPEECH_KEY, c.AZURE_SPEECH_REGION, c.AZURE_TTS_VOICE))
+        return _with_retries(lambda: openai_speech(
+            text, c.OPENAI_API_KEY, c.OPENAI_TTS_MODEL, c.OPENAI_TTS_VOICE))
 
     def forget(self, text):
         """Delete the cached audio for `text` so the next request regenerates it."""
@@ -174,7 +269,7 @@ class Speaker:
         return False
 
     def audio_file(self, text):
-        """Path to an mp3 of `text`, synthesising it on first use."""
+        """Path to the audio for `text` (mp3 for phrases, checked WAV for single words), made on first use."""
         if not self.provider:
             raise TTSError("no speech provider configured")
         path = self.cache_path(text)
@@ -186,12 +281,7 @@ class Speaker:
         with lock:
             if path.exists():
                 return path
-            c = self.config
-            if self.provider == "azure":
-                audio = _with_retries(lambda: azure_speech(
-                    text, c.AZURE_SPEECH_KEY, c.AZURE_SPEECH_REGION, c.AZURE_TTS_VOICE))
-            else:
-                audio = self._openai(text)
+            audio = self._word(text) if is_single_word(text) else self._sentence(text)
             if not audio:
                 raise TTSError("empty audio")
             path.parent.mkdir(parents=True, exist_ok=True)

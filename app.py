@@ -173,7 +173,8 @@ def api_tts():
     except TTSError as exc:
         app.logger.warning("TTS failed: %s", exc)
         return jsonify(error=f"speech failed: {exc}"), 502
-    resp = send_file(path, mimetype="audio/mpeg", conditional=True, etag=True)
+    mimetype = "audio/wav" if path.suffix == ".wav" else "audio/mpeg"
+    resp = send_file(path, mimetype=mimetype, conditional=True, etag=True)
     # Revalidate every time (a cheap 304 when unchanged), so a regenerated clip
     # is never shadowed by an old copy in the browser cache.
     resp.headers["Cache-Control"] = "private, no-cache"
