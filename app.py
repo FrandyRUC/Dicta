@@ -97,6 +97,7 @@ def api_items():
         items=out,
         engine="azure" if azure_enabled() else "browser",
         tts=speaker.provider,
+        tts_version=speaker.version,
         mastery={"score": Config.MASTERY_SCORE, "days": Config.MASTERY_DAYS},
     )
 
@@ -172,8 +173,10 @@ def api_tts():
     except TTSError as exc:
         app.logger.warning("TTS failed: %s", exc)
         return jsonify(error=f"speech failed: {exc}"), 502
-    resp = send_file(path, mimetype="audio/mpeg", conditional=True)
-    resp.headers["Cache-Control"] = "private, max-age=31536000, immutable"
+    resp = send_file(path, mimetype="audio/mpeg", conditional=True, etag=True)
+    # Revalidate every time (a cheap 304 when unchanged), so a regenerated clip
+    # is never shadowed by an old copy in the browser cache.
+    resp.headers["Cache-Control"] = "private, no-cache"
     return resp
 
 

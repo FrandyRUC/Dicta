@@ -14,6 +14,7 @@ const state = {
   myAudioUrl: null,
   voice: null,
   tts: null,          // "azure" | "openai" | null (browser voice)
+  ttsVersion: null,
   audio: null,        // currently playing model reading
   playing: null,      // {text, kind} of the reading in progress (audio or browser voice)
   hoverSpeak: true,   // speak a word when the pointer rests on it
@@ -128,7 +129,8 @@ function pickVoice() {
 }
 
 function ttsUrl(text) {
-  return "/api/tts?text=" + encodeURIComponent(text);
+  // v changes with the voice settings, so old clips cached under the same text are never reused
+  return "/api/tts?text=" + encodeURIComponent(text) + "&v=" + (state.ttsVersion || "0");
 }
 
 function stopSpeech() {
@@ -869,6 +871,7 @@ async function init() {
     state.engine = data.engine;
     state.mastery = data.mastery;
     state.tts = data.tts;
+    state.ttsVersion = data.tts_version;
   } catch (e) {
     toast("题库加载失败：" + e.message, 5000);
     return;
