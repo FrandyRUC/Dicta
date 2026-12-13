@@ -13,6 +13,9 @@ const state = {
   recording: null,    // {recorder, stream, chunks, recognition, heard}
   myAudioUrl: null,
   voice: null,
+  tts: null,          // "azure" | "openai" | null (browser voice)
+  audio: null,        // currently playing model reading
+  ttsFailed: false,
   token: null,        // {token, region, at}
 };
 
@@ -107,6 +110,11 @@ function pickVoice() {
   if (!voices.length) return null;
   const saved = store.get("voice", null);
   if (saved) { const v = voices.find((x) => x.name === saved); if (v) return v; }
+  // macOS downloadable voices sound far better than the compact defaults
+  for (const tier of ["Premium", "Enhanced"]) {
+    const v = voices.find((x) => x.name.includes(tier) && x.lang === "en-US");
+    if (v) return v;
+  }
   for (const name of PREFERRED_VOICES) {
     const v = voices.find((x) => x.name.includes(name) && x.lang === "en-US");
     if (v) return v;
@@ -114,15 +122,72 @@ function pickVoice() {
   return voices.find((v) => v.lang === "en-US") || voices[0];
 }
 
-function speak(text, rate) {
+function ttsUrl(text) {
+  return "/api/tts?text=" + encodeURIComponent(text);
+}
+
+function stopSpeech() {
+  if ("speechSynthesis" in window) speechSynthesis.cancel();
+  if (state.audio) { state.audio.pause(); state.audio = null; }
+}
+
+function speakBrowser(text, rate) {
   if (!("speechSynthesis" in window)) { toast("这个浏览器不支持朗读"); return; }
-  speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(text);
   if (!state.voice) state.voice = pickVoice();
   if (state.voice) u.voice = state.voice;
   u.lang = "en-US";
-  u.rate = rate || (state.slow ? 0.72 : 0.95);
+  u.rate = rate;
   speechSynthesis.speak(u);
+}
+
+/* kind: "sentence" or "word" */
+function speak(text, kind = "sentence") {
+  stopSpeech();
+  if (state.tts && !state.ttsFailed) {
+    const a = new Audio(ttsUrl(text));
+    a.preservesPitch = true;
+    a.playbackRate = state.slow ? (kind === "word" ? 0.7 : 0.8) : 1.0;
+    state.audio = a;
+    const fallback = () => {
+      if (state.audio !== a) return;
+      state.audio = null;
+      state.ttsFailed = true;
+      toast("自然语音暂时不可用，先用浏览器的声音。刷新页面会再试。", 4000);
+      speakBrowser(text, browserRate(kind));
+    };
+    a.addEventListener("error", fallback, { once: true });
+    a.play().catch((e) => { if (e.name !== "AbortError") fallback(); });
+    return;
+  }
+  speakBrowser(text, browserRate(kind));
+}
+
+function browserRate(kind) {
+  if (kind === "word") return state.slow ? 0.6 : 0.8;
+  return state.slow ? 0.72 : 0.95;
+}
+
+/* ask the server to make (and the browser to cache) the next readings */
+function prefetch() {
+  if (!state.tts || state.ttsFailed) return;
+  for (const d of [0, 1]) {
+    const item = state.queue[(state.pos + d) % state.queue.length];
+    if (item) fetch(ttsUrl(item.example)).catch(() => {});
+  }
+}
+
+function renderVoiceSelect() {
+  const wrap = $("voice-wrap");
+  if (state.tts || !("speechSynthesis" in window)) { wrap.hidden = true; return; }
+  const voices = speechSynthesis.getVoices().filter((v) => v.lang && v.lang.startsWith("en"));
+  if (!voices.length) { wrap.hidden = true; return; }
+  wrap.hidden = false;
+  const sel = $("voice");
+  const current = (state.voice || pickVoice() || {}).name;
+  sel.innerHTML = voices.map((v) =>
+    `<option value="${escapeHtml(v.name)}">${escapeHtml(v.name)} (${v.lang})</option>`).join("");
+  if (current) sel.value = current;
 }
 
 /* ---------- scope & queue ---------- */
@@ -226,6 +291,7 @@ function renderCard() {
     ? `练过 ${item.attempts} 次 · 最好 ${item.best} · 上次 ${item.last}`
     : "还没练过";
   store.set("pos." + store.get("scope", "top25"), state.pos);
+  prefetch();
 }
 
 function escapeHtml(s) {
@@ -248,7 +314,7 @@ function renderSentence(item, problems) {
     if (keys.has(stem(part))) span.classList.add("key");
     if (problems && problems.has(wi)) span.classList.add("bad");
     span.title = "点击单独听";
-    span.addEventListener("click", () => speak(part, state.slow ? 0.6 : 0.8));
+    span.addEventListener("click", () => speak(part, "word"));
     el.appendChild(span);
     wi++;
   }
@@ -271,7 +337,7 @@ function setRecordButton(on) {
 
 async function startRecording() {
   if (state.recording || !current()) return;
-  speechSynthesis.cancel();
+  stopSpeech();
   hideResult();
   let stream;
   try {
@@ -349,7 +415,7 @@ function resetMine() {
 
 function playMine() {
   if (!state.myAudioUrl) return;
-  speechSynthesis.cancel();
+  stopSpeech();
   new Audio(state.myAudioUrl).play();
 }
 
@@ -628,6 +694,11 @@ function wire() {
   $("btn-prev").addEventListener("click", () => go(-1));
   $("btn-next").addEventListener("click", () => go(1));
   $("expression").addEventListener("click", () => current() && speak(current().expression));
+  $("voice").addEventListener("change", (e) => {
+    store.set("voice", e.target.value);
+    state.voice = pickVoice();
+    if (current()) speak(current().example);
+  });
   $("section-bars").addEventListener("click", (e) => {
     const b = e.target.closest(".secrow"); if (b) practiseScope(b.dataset.scope);
   });
@@ -648,7 +719,7 @@ function wire() {
   });
 
   if ("speechSynthesis" in window) {
-    speechSynthesis.onvoiceschanged = () => { state.voice = pickVoice(); };
+    speechSynthesis.onvoiceschanged = () => { state.voice = pickVoice(); renderVoiceSelect(); };
   }
 }
 
@@ -660,6 +731,7 @@ async function init() {
     state.sections = data.sections;
     state.engine = data.engine;
     state.mastery = data.mastery;
+    state.tts = data.tts;
   } catch (e) {
     toast("题库加载失败：" + e.message, 5000);
     return;
@@ -673,6 +745,9 @@ async function init() {
     eng.textContent = "简易评分";
     eng.title = "没有配置 Azure：用浏览器语音识别粗略判断每个词有没有被听懂";
   }
+  const voiceNames = { azure: "Azure 自然语音", openai: "OpenAI 自然语音" };
+  eng.textContent += state.tts ? ` · ${voiceNames[state.tts]}` : " · 浏览器语音";
+  renderVoiceSelect();
   renderScopeSelect();
   buildQueue(false);
   renderCard();
