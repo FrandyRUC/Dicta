@@ -64,6 +64,7 @@ select { font: inherit; padding: 6px 10px; border-radius: 8px; border: 1px solid
   cursor: pointer; min-width: 56px; font-size: 16px;
 }
 .btn:hover:not(:disabled) { border-color: var(--ink); }
+.btn.play { min-width: 104px; }
 .btn:disabled { opacity: 0.4; cursor: default; }
 .btn.toggle.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
 .btn.record { background: var(--accent); border-color: var(--accent); color: #fff; min-width: 120px; font-weight: 600; }
