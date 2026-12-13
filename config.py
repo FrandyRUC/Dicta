@@ -43,6 +43,9 @@ class Config:
     OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "")
     OPENAI_TTS_MODEL = os.environ.get("OPENAI_TTS_MODEL", "gpt-4o-mini-tts")
     OPENAI_TTS_VOICE = os.environ.get("OPENAI_TTS_VOICE", "alloy")
+    # Single words: the classic model says isolated words cleanly; the newer
+    # model can blur a one-word input. Set to the same as OPENAI_TTS_MODEL to disable.
+    OPENAI_TTS_WORD_MODEL = os.environ.get("OPENAI_TTS_WORD_MODEL", "tts-1-hd")
     # auto | azure | openai | browser
     TTS_PROVIDER = os.environ.get("TTS_PROVIDER", "auto")
     # A sentence counts as "said smoothly" after this score on N different days.

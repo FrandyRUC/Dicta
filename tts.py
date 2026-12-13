@@ -59,6 +59,12 @@ def is_single_word(text):
     return " " not in text.strip()
 
 
+def word_input(text):
+    """A lone word read as a complete utterance ("forward" -> "forward.")."""
+    word = text.strip()
+    return word if word[-1:] in ".!?" else word + "."
+
+
 def azure_speech(text, key, region, voice):
     ssml = (
         "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='en-US'>"
@@ -126,10 +132,37 @@ class Speaker:
 
     def cache_path(self, text):
         # style version is part of the key so changing the speaking style regenerates audio
-        style = "word2" if is_single_word(text) else "s1"
-        key = f"{self.provider}|{self.voice}|{style}|{text.strip()}"
+        word = is_single_word(text)
+        style = "word3" if word else "s1"
+        voice = self.voice
+        if word and self.provider == "openai":
+            voice = f"{self.config.OPENAI_TTS_WORD_MODEL}/{self.config.OPENAI_TTS_VOICE}"
+        key = f"{self.provider}|{voice}|{style}|{text.strip()}"
         digest = hashlib.sha1(key.encode("utf-8")).hexdigest()
         return self.cache_dir / f"{digest}.mp3"
+
+    def _openai(self, text):
+        c = self.config
+        main = lambda: openai_speech(text, c.OPENAI_API_KEY, c.OPENAI_TTS_MODEL, c.OPENAI_TTS_VOICE)
+        word_model = c.OPENAI_TTS_WORD_MODEL
+        if not is_single_word(text) or not word_model or word_model == c.OPENAI_TTS_MODEL:
+            return _with_retries(main)
+        try:
+            return _with_retries(lambda: openai_speech(
+                word_input(text), c.OPENAI_API_KEY, word_model, c.OPENAI_TTS_VOICE))
+        except TTSError as exc:
+            # e.g. the chosen voice only exists on the newer model
+            if exc.status in (400, 404):
+                return _with_retries(main)
+            raise
+
+    def forget(self, text):
+        """Delete the cached audio for `text` so the next request regenerates it."""
+        path = self.cache_path(text)
+        if path.exists():
+            path.unlink()
+            return True
+        return False
 
     def audio_file(self, text):
         """Path to an mp3 of `text`, synthesising it on first use."""
@@ -146,12 +179,10 @@ class Speaker:
                 return path
             c = self.config
             if self.provider == "azure":
-                call = lambda: azure_speech(
-                    text, c.AZURE_SPEECH_KEY, c.AZURE_SPEECH_REGION, c.AZURE_TTS_VOICE)
+                audio = _with_retries(lambda: azure_speech(
+                    text, c.AZURE_SPEECH_KEY, c.AZURE_SPEECH_REGION, c.AZURE_TTS_VOICE))
             else:
-                call = lambda: openai_speech(
-                    text, c.OPENAI_API_KEY, c.OPENAI_TTS_MODEL, c.OPENAI_TTS_VOICE)
-            audio = _with_retries(call)
+                audio = self._openai(text)
             if not audio:
                 raise TTSError("empty audio")
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -159,3 +190,27 @@ class Speaker:
             tmp.write_bytes(audio)
             tmp.replace(path)
             return path
+
+
+def main(argv=None):
+    """python tts.py WORD_OR_SENTENCE [--fresh]: show (and optionally regenerate) its cached audio."""
+    import argparse
+    from config import Config
+
+    ap = argparse.ArgumentParser(description=main.__doc__)
+    ap.add_argument("text")
+    ap.add_argument("--fresh", action="store_true", help="delete the cached clip and generate it again")
+    args = ap.parse_args(argv)
+    sp = Speaker(Config)
+    if not sp.provider:
+        print("No speech provider configured (set OPENAI_API_KEY or Azure in .env).")
+        return 1
+    if args.fresh and sp.forget(args.text):
+        print("Deleted the old clip.")
+    path = sp.audio_file(args.text)
+    print(f"{path}  ({path.stat().st_size} bytes)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
