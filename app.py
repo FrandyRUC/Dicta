@@ -29,6 +29,7 @@ def load_content():
             speakable.add(i["example"].strip())
             speakable.add(i["expression"].strip())
             speakable.update(w.lower() for w in tokens(i["example"]))
+            speakable.update(w.lower() for w in tokens(i["expression"]))
         _content_cache.update(mtime=mtime, sections=sections, items=items, speakable=speakable)
     return _content_cache["sections"], _content_cache["items"]
 

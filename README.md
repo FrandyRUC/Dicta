@@ -17,7 +17,7 @@ sentences you can now say smoothly.
   - without it: a rough score from the browser's speech recognition (Chrome or Safari), which only checks whether each word was understood
 - **Progress**: "said smoothly" count per section, recurring problem words, review queue
 - **Scopes**: top 25, high priority, not yet smooth, due for review, by section, or every sentence containing a problem word
-- **Keyboard**: Space play/pause, Esc stop, R record/stop, P replay mine, S slow, ← → move
+- **Keyboard**: Space play/pause, Esc stop, E read the expression, R record/stop, P replay mine, S slow, ← → move
 
 A sentence counts as **said smoothly** once it scores 85 or more on two
 different days. Silent recordings are not scored.

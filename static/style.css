@@ -46,8 +46,10 @@ select { font: inherit; padding: 6px 10px; border-radius: 8px; border: 1px solid
 .chip { border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; }
 .status[data-status="mastered"] { background: var(--accent-soft); border-color: transparent; color: var(--accent); }
 .status[data-status="review"] { background: #fef3c7; border-color: transparent; color: #92400e; }
-.expression { font-size: 30px; line-height: 1.25; margin: 18px 0 6px; cursor: pointer; }
-.expression:hover { color: var(--accent); }
+.expression { font-size: 30px; line-height: 1.25; margin: 18px 0 6px; }
+.expression .w.key { color: inherit; }
+.say { border: 1px solid var(--line); background: var(--card); border-radius: 999px; font-size: 15px; padding: 3px 9px; margin-left: 8px; vertical-align: middle; cursor: pointer; }
+.say:hover { border-color: var(--accent); }
 .stress { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 15px; color: var(--accent); min-height: 0; }
 .meaning { font-size: 17px; margin-top: 8px; }
 .note { font-size: 14px; color: var(--muted); margin-top: 6px; }

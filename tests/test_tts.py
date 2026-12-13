@@ -65,4 +65,7 @@ def test_tts_route(tmp_path, monkeypatch):
     r = c.get("/api/tts", query_string={"text": example})
     assert r.status_code == 200 and r.mimetype == "audio/mpeg" and r.data == b"ID3fake"
     assert c.get("/api/tts", query_string={"text": "Requirements"}).status_code == 200
+    # words that only appear in an expression ("tune" vs the example's "tuned")
+    assert c.get("/api/tts", query_string={"text": "tune"}).status_code == 200
+    assert c.get("/api/tts", query_string={"text": "tune hyperparameters"}).status_code == 200
     assert c.get("/api/tts", query_string={"text": "say anything I want"}).status_code == 404
