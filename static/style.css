@@ -36,6 +36,8 @@ main { max-width: 860px; margin: 0 auto; padding: 24px; }
 
 .toolbar { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; margin-bottom: 16px; font-size: 14px; color: var(--muted); }
 .toolbar label { display: flex; gap: 8px; align-items: center; }
+.toolbar .check { gap: 6px; cursor: pointer; user-select: none; }
+.toolbar .check input { accent-color: var(--accent); margin: 0; }
 select { font: inherit; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--ink); max-width: 340px; }
 .counter { margin-left: auto; font-variant-numeric: tabular-nums; }
 
@@ -54,6 +56,7 @@ select { font: inherit; padding: 6px 10px; border-radius: 8px; border: 1px solid
 .sentence { font-size: 24px; line-height: 1.6; margin: 26px 0 10px; }
 .w { cursor: pointer; border-radius: 4px; padding: 0 1px; }
 .w:hover { background: #f0efe9; }
+.w.pending { background: #e9e7df; }
 .w.key { color: var(--key); font-weight: 600; }
 .w.bad { background: var(--bad-soft); color: var(--bad); text-decoration: underline wavy var(--bad) 1px; text-underline-offset: 5px; }
 .history { font-size: 13px; color: var(--muted); }

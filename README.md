@@ -10,7 +10,7 @@ sentences you can now say smoothly.
 ## Features
 
 - **Expression bank from Markdown**: reads your own notes (see `content/sample.md` for the format) and picks up edits when the file changes
-- **Natural model reading**: Azure or OpenAI neural voices, generated once per sentence and cached; click any word to hear it alone, toggle slow speed. Without either key it falls back to the browser's voice, with a voice picker
+- **Natural model reading**: Azure or OpenAI neural voices, generated once per sentence and cached; click a word, or rest the pointer on it for about half a second, to hear it alone (hover can be switched off; it never fires while recording or during the full-sentence reading); toggle slow speed. Without either key it falls back to the browser's voice, with a voice picker
 - **Record and replay**: compare your recording with the model reading
 - **Pronunciation scoring**:
   - with Azure Speech configured: overall, accuracy, fluency, completeness and prosody scores, with mispronounced or skipped words marked

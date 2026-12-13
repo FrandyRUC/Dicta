@@ -16,6 +16,9 @@ const state = {
   tts: null,          // "azure" | "openai" | null (browser voice)
   audio: null,        // currently playing model reading
   playing: null,      // {text, kind} of the reading in progress (audio or browser voice)
+  hoverSpeak: true,   // speak a word when the pointer rests on it
+  hoverTimer: null,
+  wordsPrefetched: null,
   ttsFailed: false,
   token: null,        // {token, region, at}
 };
@@ -363,11 +366,52 @@ function renderSentence(item, problems) {
     span.textContent = part;
     if (keys.has(stem(part))) span.classList.add("key");
     if (problems && problems.has(wi)) span.classList.add("bad");
-    span.title = "点击单独听";
-    span.addEventListener("click", () => speak(part, "word"));
+    span.title = "点击或停留单独听";
+    span.addEventListener("click", () => { cancelHover(); speak(part, "word"); });
+    span.addEventListener("mouseenter", () => scheduleHover(part, span));
+    span.addEventListener("mouseleave", cancelHover);
     el.appendChild(span);
     wi++;
   }
+}
+
+/* ---------- hover to hear a word ---------- */
+
+const HOVER_DELAY_MS = 450;   // resting time before a word is spoken; passing over does nothing
+
+function hoverAllowed() {
+  if (!state.hoverSpeak || state.recording) return false;
+  // never cut into the full sentence, playing or paused
+  if (state.playing && state.playing.kind === "sentence") return false;
+  return true;
+}
+
+function scheduleHover(word, span) {
+  cancelHover();
+  if (!hoverAllowed()) return;
+  span.classList.add("pending");
+  state.hoverTimer = setTimeout(() => {
+    span.classList.remove("pending");
+    state.hoverTimer = null;
+    if (hoverAllowed()) speak(word, "word");
+  }, HOVER_DELAY_MS);
+  state.hoverSpan = span;
+}
+
+function cancelHover() {
+  if (state.hoverTimer) clearTimeout(state.hoverTimer);
+  state.hoverTimer = null;
+  if (state.hoverSpan) state.hoverSpan.classList.remove("pending");
+  state.hoverSpan = null;
+}
+
+/* make each word's audio ready the first time the pointer enters the sentence */
+function prefetchWords() {
+  const item = current();
+  if (!item || !state.hoverSpeak || !state.tts || state.ttsFailed) return;
+  if (state.wordsPrefetched === item.id) return;
+  state.wordsPrefetched = item.id;
+  for (const w of new Set(tokens(item.example))) fetch(ttsUrl(w)).catch(() => {});
 }
 
 function go(delta) {
@@ -388,6 +432,7 @@ function setRecordButton(on) {
 
 async function startRecording() {
   if (state.recording || !current()) return;
+  cancelHover();
   stopSpeech();
   hideResult();
   let stream;
@@ -737,6 +782,13 @@ function wire() {
   $("order").addEventListener("change", (e) => { store.set("order", e.target.value); buildQueue(true); renderCard(); });
   $("btn-play").addEventListener("click", togglePlay);
   $("btn-stop").addEventListener("click", stopSpeech);
+  $("sentence").addEventListener("mouseenter", prefetchWords);
+  $("hover-speak").checked = state.hoverSpeak;
+  $("hover-speak").addEventListener("change", (e) => {
+    state.hoverSpeak = e.target.checked;
+    store.set("hoverSpeak", state.hoverSpeak);
+    cancelHover();
+  });
   $("btn-slow").addEventListener("click", () => {
     state.slow = !state.slow;
     $("btn-slow").classList.toggle("on", state.slow);
@@ -777,6 +829,7 @@ function wire() {
 }
 
 async function init() {
+  state.hoverSpeak = store.get("hoverSpeak", true);
   wire();
   try {
     const data = await api("/api/items");
