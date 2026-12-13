@@ -130,6 +130,15 @@ class Speaker:
             return f"{self.config.OPENAI_TTS_MODEL}/{self.config.OPENAI_TTS_VOICE}"
         return None
 
+    @property
+    def version(self):
+        """Changes whenever the provider, voices, models or speaking styles change."""
+        c = self.config
+        parts = [self.provider or "-", self.voice or "-", "word3", "s1"]
+        if self.provider == "openai":
+            parts.append(c.OPENAI_TTS_WORD_MODEL)
+        return hashlib.sha1("|".join(parts).encode("utf-8")).hexdigest()[:8]
+
     def cache_path(self, text):
         # style version is part of the key so changing the speaking style regenerates audio
         word = is_single_word(text)

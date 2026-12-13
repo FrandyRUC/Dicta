@@ -63,8 +63,13 @@ def test_tts_route(tmp_path, monkeypatch):
     items = c.get("/api/items").get_json()
     assert items["tts"] == "azure"
     example = items["items"][0]["example"]
-    r = c.get("/api/tts", query_string={"text": example})
+    assert items["tts_version"]
+    r = c.get("/api/tts", query_string={"text": example, "v": items["tts_version"]})
     assert r.status_code == 200 and r.mimetype == "audio/mpeg" and r.data == b"ID3fake"
+    # must be revalidated, never cached as immutable
+    assert "no-cache" in r.headers["Cache-Control"] and "immutable" not in r.headers["Cache-Control"]
+    etag = r.headers["ETag"]
+    assert c.get("/api/tts", query_string={"text": example}, headers={"If-None-Match": etag}).status_code == 304
     assert c.get("/api/tts", query_string={"text": "Requirements"}).status_code == 200
     # words that only appear in an expression ("tune" vs the example's "tuned")
     assert c.get("/api/tts", query_string={"text": "tune"}).status_code == 200
@@ -144,3 +149,10 @@ def test_forget_regenerates(tmp_path, monkeypatch):
     assert sp.forget("forward") is True
     sp.audio_file("forward")
     assert len(n) == 2
+
+
+def test_version_changes_with_word_model(tmp_path):
+    c = Cfg(); c.AUDIO_DIR = tmp_path; c.AZURE_SPEECH_KEY = ""; c.OPENAI_API_KEY = "sk"
+    v1 = tts.Speaker(c).version
+    c.OPENAI_TTS_WORD_MODEL = "tts-1"
+    assert tts.Speaker(c).version != v1
