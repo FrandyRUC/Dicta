@@ -25,9 +25,13 @@ different days. Silent recordings are not scored.
 ## Quick start
 
 ```bash
+python3 -m venv .venv
+source .venv/bin/activate
 pip install -r requirements.txt
 python app.py
 ```
+
+In a new terminal, run `source .venv/bin/activate` again before `python app.py`.
 
 Open http://127.0.0.1:9091 and allow the microphone. It starts with the
 bundled sample; point it at your own note:
@@ -64,6 +68,7 @@ of it. Practice records live in `./data`.
 ## Tests
 
 ```bash
+source .venv/bin/activate
 pip install pytest
 pytest
 ```
