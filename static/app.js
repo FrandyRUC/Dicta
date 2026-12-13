@@ -187,7 +187,7 @@ function speakBrowser(text, rate) {
   updatePlayButton();
 }
 
-/* kind: "sentence" or "word" */
+/* kind: "sentence", "phrase" (the expression) or "word" */
 function speak(text, kind = "sentence") {
   stopSpeech();
   const token = { text, kind };
@@ -323,7 +323,7 @@ function renderCard() {
   hideResult();
   resetMine();
   if (!item) {
-    $("expression").textContent = "这个范围里没有句子";
+    $("expression-text").textContent = "这个范围里没有句子";
     for (const id of ["section-label", "category", "status", "stress", "meaning", "note", "sentence", "history"])
       $(id).textContent = "";
     $("counter").textContent = "0 / 0";
@@ -335,7 +335,7 @@ function renderCard() {
   const st = $("status");
   st.textContent = STATUS_LABEL[item.status];
   st.dataset.status = item.status;
-  $("expression").textContent = item.expression;
+  renderWords($("expression-text"), item.expression, null, null);
   $("stress").textContent = item.stress ? `重音：${item.stress}` : "";
   $("meaning").textContent = item.meaning;
   $("note").innerHTML = item.note ? escapeHtml(item.note).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>") : "";
@@ -351,12 +351,11 @@ function escapeHtml(s) {
   return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 
-/* problems: Set of indices into tokens(example) to mark */
-function renderSentence(item, problems) {
-  const el = $("sentence");
+/* Render `text` as individually speakable words.
+   keys: stems to highlight; problems: Set of word indices to mark as mispronounced */
+function renderWords(el, text, keys, problems) {
   el.innerHTML = "";
-  const keys = keyStems(item);
-  const parts = item.example.split(/([A-Za-z0-9]+(?:['’\-][A-Za-z0-9]+)*)/);
+  const parts = text.split(/([A-Za-z0-9]+(?:['’\-][A-Za-z0-9]+)*)/);
   let wi = 0;
   for (let k = 0; k < parts.length; k++) {
     const part = parts[k];
@@ -364,7 +363,7 @@ function renderSentence(item, problems) {
     const span = document.createElement("span");
     span.className = "w";
     span.textContent = part;
-    if (keys.has(stem(part))) span.classList.add("key");
+    if (keys && keys.has(stem(part))) span.classList.add("key");
     if (problems && problems.has(wi)) span.classList.add("bad");
     span.title = "点击或停留单独听";
     span.addEventListener("click", () => { cancelHover(); speak(part, "word"); });
@@ -373,6 +372,10 @@ function renderSentence(item, problems) {
     el.appendChild(span);
     wi++;
   }
+}
+
+function renderSentence(item, problems) {
+  renderWords($("sentence"), item.example, keyStems(item), problems);
 }
 
 /* ---------- hover to hear a word ---------- */
@@ -411,7 +414,8 @@ function prefetchWords() {
   if (!item || !state.hoverSpeak || !state.tts || state.ttsFailed) return;
   if (state.wordsPrefetched === item.id) return;
   state.wordsPrefetched = item.id;
-  for (const w of new Set(tokens(item.example))) fetch(ttsUrl(w)).catch(() => {});
+  fetch(ttsUrl(item.expression)).catch(() => {});
+  for (const w of new Set([...tokens(item.example), ...tokens(item.expression)])) fetch(ttsUrl(w)).catch(() => {});
 }
 
 function go(delta) {
@@ -797,7 +801,8 @@ function wire() {
   $("btn-mine").addEventListener("click", playMine);
   $("btn-prev").addEventListener("click", () => go(-1));
   $("btn-next").addEventListener("click", () => go(1));
-  $("expression").addEventListener("click", () => current() && speak(current().expression));
+  $("btn-expression").addEventListener("click", () => { cancelHover(); if (current()) speak(current().expression, "phrase"); });
+  $("expression").addEventListener("mouseenter", prefetchWords);
   $("voice").addEventListener("change", (e) => {
     store.set("voice", e.target.value);
     state.voice = pickVoice();
@@ -816,6 +821,7 @@ function wire() {
     const k = e.key.toLowerCase();
     if (k === " ") { e.preventDefault(); togglePlay(); }
     else if (k === "escape") stopSpeech();
+    else if (k === "e") $("btn-expression").click();
     else if (k === "r") toggleRecording();
     else if (k === "p") playMine();
     else if (k === "s") $("btn-slow").click();

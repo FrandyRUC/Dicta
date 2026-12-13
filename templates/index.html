@@ -45,7 +45,10 @@
           <span class="chip" id="category"></span>
           <span class="chip status" id="status"></span>
         </div>
-        <h1 class="expression" id="expression" title="点击朗读"></h1>
+        <h1 class="expression" id="expression">
+          <span id="expression-text"></span>
+          <button class="say" id="btn-expression" title="朗读整个表达（E）" aria-label="朗读整个表达">🔊</button>
+        </h1>
         <div class="stress" id="stress"></div>
         <div class="meaning" id="meaning"></div>
         <div class="note" id="note"></div>
@@ -69,7 +72,7 @@
         <p class="result-msg" id="result-msg"></p>
       </section>
 
-      <p class="keys">单词：点击或停留半秒发音 · 快捷键：空格 播放/暂停 · Esc 停止 · R 录音/停止 · P 回放我的 · S 慢速 · ← → 切换</p>
+      <p class="keys">单词：点击或停留半秒发音 · 快捷键：空格 播放/暂停 · E 读表达 · Esc 停止 · R 录音/停止 · P 回放我的 · S 慢速 · ← → 切换</p>
     </section>
 
     <!-- Progress -->
