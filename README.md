@@ -55,6 +55,7 @@ AZURE_SPEECH_REGION=westus2
 | `AZURE_TTS_VOICE` | `en-US-AvaMultilingualNeural` | Azure voice for the model reading |
 | `OPENAI_API_KEY` | empty | OpenAI text-to-speech, used when Azure is not set |
 | `OPENAI_TTS_MODEL` / `OPENAI_TTS_VOICE` | `gpt-4o-mini-tts` / `alloy` | OpenAI model and voice |
+| `OPENAI_TTS_WORD_MODEL` | `tts-1-hd` | Model for single words, which it says more cleanly in isolation |
 | `TTS_PROVIDER` | `auto` | `auto`, `azure`, `openai` or `browser` |
 | `AUDIO_DIR` | `data/audio` | Cache of generated readings |
 | `MASTERY_SCORE` / `MASTERY_DAYS` | `85` / `2` | Threshold for "said smoothly" |
@@ -63,6 +64,12 @@ AZURE_SPEECH_REGION=westus2
 Keys stay on the server: the browser only receives a short-lived Azure
 token from `/api/speech-token` and finished mp3 files from `/api/tts`, which
 only reads text that appears in the expression bank.
+
+If one clip sounds wrong, regenerate it:
+
+```bash
+python tts.py forward --fresh
+```
 
 ## Docker
 

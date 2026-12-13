@@ -13,6 +13,7 @@ class Cfg:
     OPENAI_API_KEY = ""
     OPENAI_TTS_MODEL = "gpt-4o-mini-tts"
     OPENAI_TTS_VOICE = "alloy"
+    OPENAI_TTS_WORD_MODEL = "tts-1-hd"
 
 
 def test_provider_choice(tmp_path):
@@ -101,7 +102,7 @@ def test_no_retry_on_auth_error(tmp_path, monkeypatch):
     assert len(attempts) == 1
 
 
-def test_single_words_get_their_own_style(tmp_path, monkeypatch):
+def test_single_words_use_word_model(tmp_path, monkeypatch):
     bodies = []
     monkeypatch.setattr(tts, "_post", lambda url, data, headers, timeout=30: bodies.append(data) or b"ID3")
     c = Cfg(); c.AUDIO_DIR = tmp_path; c.AZURE_SPEECH_KEY = ""; c.OPENAI_API_KEY = "sk"
@@ -110,6 +111,36 @@ def test_single_words_get_their_own_style(tmp_path, monkeypatch):
     sp.audio_file("We can move the discussion forward.")
     import json as _json
     word, sentence = (_json.loads(b) for b in bodies)
-    assert word["instructions"] == tts.WORD_STYLE
+    assert word["model"] == "tts-1-hd" and word["input"] == "forward." and "instructions" not in word
+    assert sentence["model"] == "gpt-4o-mini-tts"
     assert sentence["instructions"] == tts.SENTENCE_STYLE
     assert sp.cache_path("forward") != sp.cache_path("We can move the discussion forward.")
+
+
+def test_word_model_falls_back_when_voice_unsupported(tmp_path, monkeypatch):
+    import json as _json
+    models = []
+
+    def post(url, data, headers, timeout=30):
+        body = _json.loads(data)
+        models.append(body["model"])
+        if body["model"] == "tts-1-hd":
+            raise tts.TTSError("HTTP 400: voice not supported", status=400)
+        return b"ID3"
+
+    monkeypatch.setattr(tts, "_post", post)
+    c = Cfg(); c.AUDIO_DIR = tmp_path; c.AZURE_SPEECH_KEY = ""; c.OPENAI_API_KEY = "sk"
+    c.OPENAI_TTS_VOICE = "ballad"
+    assert tts.Speaker(c).audio_file("forward").read_bytes() == b"ID3"
+    assert models == ["tts-1-hd", "gpt-4o-mini-tts"]
+
+
+def test_forget_regenerates(tmp_path, monkeypatch):
+    n = []
+    monkeypatch.setattr(tts, "_post", lambda *a, **k: n.append(1) or b"ID3")
+    c = Cfg(); c.AUDIO_DIR = tmp_path
+    sp = tts.Speaker(c)
+    sp.audio_file("forward")
+    assert sp.forget("forward") is True
+    sp.audio_file("forward")
+    assert len(n) == 2
