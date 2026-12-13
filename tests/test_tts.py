@@ -69,3 +69,47 @@ def test_tts_route(tmp_path, monkeypatch):
     assert c.get("/api/tts", query_string={"text": "tune"}).status_code == 200
     assert c.get("/api/tts", query_string={"text": "tune hyperparameters"}).status_code == 200
     assert c.get("/api/tts", query_string={"text": "say anything I want"}).status_code == 404
+
+
+def test_retry_on_rate_limit(tmp_path, monkeypatch):
+    attempts = []
+
+    def flaky(*a, **k):
+        attempts.append(1)
+        if len(attempts) < 3:
+            raise tts.TTSError("HTTP 429: slow down", status=429)
+        return b"ID3ok"
+
+    monkeypatch.setattr(tts, "_post", flaky)
+    monkeypatch.setattr(tts.time, "sleep", lambda s: None)
+    c = Cfg(); c.AUDIO_DIR = tmp_path
+    assert tts.Speaker(c).audio_file("forward").read_bytes() == b"ID3ok"
+    assert len(attempts) == 3
+
+
+def test_no_retry_on_auth_error(tmp_path, monkeypatch):
+    attempts = []
+
+    def denied(*a, **k):
+        attempts.append(1)
+        raise tts.TTSError("HTTP 401: bad key", status=401)
+
+    monkeypatch.setattr(tts, "_post", denied)
+    c = Cfg(); c.AUDIO_DIR = tmp_path
+    with pytest.raises(tts.TTSError):
+        tts.Speaker(c).audio_file("forward")
+    assert len(attempts) == 1
+
+
+def test_single_words_get_their_own_style(tmp_path, monkeypatch):
+    bodies = []
+    monkeypatch.setattr(tts, "_post", lambda url, data, headers, timeout=30: bodies.append(data) or b"ID3")
+    c = Cfg(); c.AUDIO_DIR = tmp_path; c.AZURE_SPEECH_KEY = ""; c.OPENAI_API_KEY = "sk"
+    sp = tts.Speaker(c)
+    sp.audio_file("forward")
+    sp.audio_file("We can move the discussion forward.")
+    import json as _json
+    word, sentence = (_json.loads(b) for b in bodies)
+    assert word["instructions"] == tts.WORD_STYLE
+    assert sentence["instructions"] == tts.SENTENCE_STYLE
+    assert sp.cache_path("forward") != sp.cache_path("We can move the discussion forward.")

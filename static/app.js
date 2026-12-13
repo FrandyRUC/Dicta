@@ -19,7 +19,8 @@ const state = {
   hoverSpeak: true,   // speak a word when the pointer rests on it
   hoverTimer: null,
   wordsPrefetched: null,
-  ttsFailed: false,
+  ttsFailed: false,   // last natural-voice request failed (retried on the next play)
+  ttsWarned: false,
   token: null,        // {token, region, at}
 };
 
@@ -192,20 +193,25 @@ function speak(text, kind = "sentence") {
   stopSpeech();
   const token = { text, kind };
   state.playing = token;
-  if (state.tts && !state.ttsFailed) {
+  if (state.tts) {
     const a = new Audio(ttsUrl(text));
     a.addEventListener("ended", () => finished(token));
     a.addEventListener("play", updatePlayButton);
     a.addEventListener("pause", updatePlayButton);
     a.preservesPitch = true;
-    a.playbackRate = state.slow ? (kind === "word" ? 0.7 : 0.8) : 1.0;
+    // single words stay at natural speed: stretching a short clip makes it sound buzzy
+    a.playbackRate = state.slow && kind !== "word" ? 0.8 : 1.0;
+    a.addEventListener("playing", () => { state.ttsFailed = false; }, { once: true });
     state.audio = a;
     const fallback = () => {
       if (state.audio !== a) return;
       state.audio = null;
       state.playing = token;
       state.ttsFailed = true;
-      toast("自然语音暂时不可用，先用浏览器的声音。刷新页面会再试。", 4000);
+      if (!state.ttsWarned) {
+        state.ttsWarned = true;
+        toast("这一次自然语音没生成出来，临时用了浏览器的声音。下次播放会自动重试。", 4500);
+      }
       speakBrowser(text, browserRate(kind));
     };
     a.addEventListener("error", fallback, { once: true });
@@ -221,13 +227,32 @@ function browserRate(kind) {
   return state.slow ? 0.72 : 0.95;
 }
 
-/* ask the server to make (and the browser to cache) the next readings */
+/* Warm the audio cache one request at a time, so a play the user asks for
+   never waits behind a burst of background requests. A newer call cancels the older queue. */
+let prefetchGen = 0;
+const prefetched = new Set();
+
+async function warm(texts) {
+  const gen = ++prefetchGen;
+  for (const t of texts) {
+    if (gen !== prefetchGen || state.ttsFailed) return;
+    if (prefetched.has(t)) continue;
+    try {
+      const r = await fetch(ttsUrl(t));
+      if (r.ok) { await r.blob(); prefetched.add(t); }
+    } catch { /* ignore */ }
+  }
+}
+
+/* the current and next sentences */
 function prefetch() {
   if (!state.tts || state.ttsFailed) return;
+  const texts = [];
   for (const d of [0, 1]) {
     const item = state.queue[(state.pos + d) % state.queue.length];
-    if (item) fetch(ttsUrl(item.example)).catch(() => {});
+    if (item) texts.push(item.example);
   }
+  warm(texts);
 }
 
 function renderVoiceSelect() {
@@ -414,8 +439,8 @@ function prefetchWords() {
   if (!item || !state.hoverSpeak || !state.tts || state.ttsFailed) return;
   if (state.wordsPrefetched === item.id) return;
   state.wordsPrefetched = item.id;
-  fetch(ttsUrl(item.expression)).catch(() => {});
-  for (const w of new Set([...tokens(item.example), ...tokens(item.expression)])) fetch(ttsUrl(w)).catch(() => {});
+  const words = [...new Set([...tokens(item.expression), ...tokens(item.example)])];
+  warm([item.example, item.expression, ...words]);
 }
 
 function go(delta) {
