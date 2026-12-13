@@ -11,5 +11,9 @@ services:
       - DICTA_PASSWORD=${DICTA_PASSWORD:-}
       - AZURE_SPEECH_KEY=${AZURE_SPEECH_KEY:-}
       - AZURE_SPEECH_REGION=${AZURE_SPEECH_REGION:-}
+      - AZURE_TTS_VOICE=${AZURE_TTS_VOICE:-en-US-AvaMultilingualNeural}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - OPENAI_TTS_VOICE=${OPENAI_TTS_VOICE:-alloy}
+      - TTS_PROVIDER=${TTS_PROVIDER:-auto}
       - CONTENT_FILE=/app/content/${CONTENT_NAME:-sample.md}
     restart: unless-stopped

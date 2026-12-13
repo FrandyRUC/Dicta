@@ -1,0 +1,68 @@
+import importlib
+
+import pytest
+
+import tts
+
+
+class Cfg:
+    TTS_PROVIDER = "auto"
+    AZURE_SPEECH_KEY = "k"
+    AZURE_SPEECH_REGION = "westus2"
+    AZURE_TTS_VOICE = "en-US-AvaMultilingualNeural"
+    OPENAI_API_KEY = ""
+    OPENAI_TTS_MODEL = "gpt-4o-mini-tts"
+    OPENAI_TTS_VOICE = "alloy"
+
+
+def test_provider_choice(tmp_path):
+    c = Cfg(); c.AUDIO_DIR = tmp_path
+    assert tts.Speaker(c).provider == "azure"
+    c.AZURE_SPEECH_KEY = ""
+    assert tts.Speaker(c).provider is None
+    c.OPENAI_API_KEY = "sk"
+    assert tts.Speaker(c).provider == "openai"
+    c.TTS_PROVIDER = "browser"
+    assert tts.Speaker(c).provider is None
+
+
+def test_azure_request_and_cache(tmp_path, monkeypatch):
+    calls = []
+
+    def fake_post(url, data, headers, timeout=30):
+        calls.append((url, data, headers))
+        return b"ID3fake"
+
+    monkeypatch.setattr(tts, "_post", fake_post)
+    c = Cfg(); c.AUDIO_DIR = tmp_path
+    sp = tts.Speaker(c)
+    p1 = sp.audio_file("Trade-offs & <latency>")
+    p2 = sp.audio_file("Trade-offs & <latency>")
+    assert p1 == p2 and p1.read_bytes() == b"ID3fake"
+    assert len(calls) == 1
+    url, data, headers = calls[0]
+    assert url == "https://westus2.tts.speech.microsoft.com/cognitiveservices/v1"
+    assert b"Trade-offs &amp; &lt;latency&gt;" in data
+    assert b"en-US-AvaMultilingualNeural" in data
+    assert headers["X-Microsoft-OutputFormat"].endswith("mp3")
+
+
+def test_tts_route(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATABASE", str(tmp_path / "t.db"))
+    monkeypatch.setenv("AUDIO_DIR", str(tmp_path / "audio"))
+    monkeypatch.setenv("AZURE_SPEECH_KEY", "k")
+    monkeypatch.setenv("AZURE_SPEECH_REGION", "westus2")
+    monkeypatch.delenv("DICTA_PASSWORD", raising=False)
+    monkeypatch.setattr(tts, "_post", lambda *a, **k: b"ID3fake")
+    import config
+    import app as app_module
+    importlib.reload(config)
+    importlib.reload(app_module)
+    c = app_module.app.test_client()
+    items = c.get("/api/items").get_json()
+    assert items["tts"] == "azure"
+    example = items["items"][0]["example"]
+    r = c.get("/api/tts", query_string={"text": example})
+    assert r.status_code == 200 and r.mimetype == "audio/mpeg" and r.data == b"ID3fake"
+    assert c.get("/api/tts", query_string={"text": "Requirements"}).status_code == 200
+    assert c.get("/api/tts", query_string={"text": "say anything I want"}).status_code == 404

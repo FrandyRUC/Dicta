@@ -41,6 +41,10 @@ def _item_id(example, seen):
     return item_id
 
 
+def tokens(text):
+    return _WORD.findall(text)
+
+
 def _stems(text):
     return {w.lower()[:5] for w in _WORD.findall(text) if len(w) > 2}
 

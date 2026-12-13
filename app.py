@@ -3,17 +3,19 @@ import hmac
 import urllib.error
 import urllib.request
 
-from flask import Flask, jsonify, redirect, render_template, request, session, url_for
+from flask import Flask, jsonify, redirect, render_template, request, send_file, session, url_for
 
 from config import Config
 from db import Store, item_status
-from parser import parse_file
+from parser import parse_file, tokens
+from tts import Speaker, TTSError
 
 app = Flask(__name__)
 app.config.from_object(Config)
 store = Store(Config.DATABASE, Config.TIMEZONE)
+speaker = Speaker(Config)
 
-_content_cache = {"mtime": None, "sections": [], "items": []}
+_content_cache = {"mtime": None, "sections": [], "items": [], "speakable": set()}
 
 
 def load_content():
@@ -22,7 +24,12 @@ def load_content():
     mtime = path.stat().st_mtime
     if _content_cache["mtime"] != mtime:
         sections, items = parse_file(path)
-        _content_cache.update(mtime=mtime, sections=sections, items=items)
+        speakable = set()
+        for i in items:
+            speakable.add(i["example"].strip())
+            speakable.add(i["expression"].strip())
+            speakable.update(w.lower() for w in tokens(i["example"]))
+        _content_cache.update(mtime=mtime, sections=sections, items=items, speakable=speakable)
     return _content_cache["sections"], _content_cache["items"]
 
 
@@ -88,6 +95,7 @@ def api_items():
         sections=sections,
         items=out,
         engine="azure" if azure_enabled() else "browser",
+        tts=speaker.provider,
         mastery={"score": Config.MASTERY_SCORE, "days": Config.MASTERY_DAYS},
     )
 
@@ -146,6 +154,26 @@ def api_progress():
         problem_words=[{"word": w, "count": c} for w, c in store.problem_words()],
         today=store.today_count(),
     )
+
+
+@app.route("/api/tts")
+@login_required
+def api_tts():
+    """mp3 of a sentence, an expression or a single word from the content."""
+    text = (request.args.get("text") or "").strip()
+    load_content()
+    if text not in _content_cache["speakable"] and text.lower() not in _content_cache["speakable"]:
+        return jsonify(error="text is not in the expression bank"), 404
+    if not speaker.provider:
+        return jsonify(error="no speech provider configured"), 404
+    try:
+        path = speaker.audio_file(text)
+    except TTSError as exc:
+        app.logger.warning("TTS failed: %s", exc)
+        return jsonify(error=f"speech failed: {exc}"), 502
+    resp = send_file(path, mimetype="audio/mpeg", conditional=True)
+    resp.headers["Cache-Control"] = "private, max-age=31536000, immutable"
+    return resp
 
 
 @app.route("/api/speech-token")

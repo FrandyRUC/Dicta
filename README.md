@@ -10,7 +10,7 @@ sentences you can now say smoothly.
 ## Features
 
 - **Expression bank from Markdown**: reads your own notes (see `content/sample.md` for the format) and picks up edits when the file changes
-- **Model reading**: the browser reads each sentence; click any word to hear it alone, toggle slow speed
+- **Natural model reading**: Azure or OpenAI neural voices, generated once per sentence and cached; click any word to hear it alone, toggle slow speed. Without either key it falls back to the browser's voice, with a voice picker
 - **Record and replay**: compare your recording with the model reading
 - **Pronunciation scoring**:
   - with Azure Speech configured: overall, accuracy, fluency, completeness and prosody scores, with mispronounced or skipped words marked
@@ -34,10 +34,13 @@ python app.py
 In a new terminal, run `source .venv/bin/activate` again before `python app.py`.
 
 Open http://127.0.0.1:9091 and allow the microphone. It starts with the
-bundled sample; point it at your own note:
+bundled sample. Settings go in a `.env` file next to `app.py` (copy
+`.env.example`), for example:
 
 ```bash
-CONTENT_FILE="/path/to/ML-System-Design-English-Expressions.md" python app.py
+CONTENT_FILE=content/ML-System-Design-English-Expressions.md
+AZURE_SPEECH_KEY=...
+AZURE_SPEECH_REGION=westus2
 ```
 
 ## Configuration
@@ -48,12 +51,18 @@ CONTENT_FILE="/path/to/ML-System-Design-English-Expressions.md" python app.py
 | `DATABASE` | `data/dicta.db` | SQLite file for practice records |
 | `DICTA_PASSWORD` | empty | Single password; empty means no login |
 | `SECRET_KEY` | `dev-dicta` | Session signing key; set it when a password is used |
-| `AZURE_SPEECH_KEY` / `AZURE_SPEECH_REGION` | empty | Azure Speech resource for pronunciation scoring |
+| `AZURE_SPEECH_KEY` / `AZURE_SPEECH_REGION` | empty | Azure Speech resource: pronunciation scoring and neural voices |
+| `AZURE_TTS_VOICE` | `en-US-AvaMultilingualNeural` | Azure voice for the model reading |
+| `OPENAI_API_KEY` | empty | OpenAI text-to-speech, used when Azure is not set |
+| `OPENAI_TTS_MODEL` / `OPENAI_TTS_VOICE` | `gpt-4o-mini-tts` / `alloy` | OpenAI model and voice |
+| `TTS_PROVIDER` | `auto` | `auto`, `azure`, `openai` or `browser` |
+| `AUDIO_DIR` | `data/audio` | Cache of generated readings |
 | `MASTERY_SCORE` / `MASTERY_DAYS` | `85` / `2` | Threshold for "said smoothly" |
 | `REVIEW_AFTER_DAYS` | `14` | A smooth sentence comes back for review after this many days |
 
-The Azure key stays on the server: the browser only receives a short-lived
-token from `/api/speech-token`.
+Keys stay on the server: the browser only receives a short-lived Azure
+token from `/api/speech-token` and finished mp3 files from `/api/tts`, which
+only reads text that appears in the expression bank.
 
 ## Docker
 
