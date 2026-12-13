@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dicta · 登录</title>
+  <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body class="login-page">
+  <form class="login" method="post">
+    <div class="brand">Dicta</div>
+    <input type="password" name="password" placeholder="密码" autofocus required>
+    {% if error %}<p class="error">{{ error }}</p>{% endif %}
+    <button class="btn record" type="submit">进入</button>
+  </form>
+</body>
+</html>

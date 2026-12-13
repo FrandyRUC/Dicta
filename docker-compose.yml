@@ -1,0 +1,15 @@
+services:
+  dicta:
+    build: .
+    ports:
+      - "127.0.0.1:9091:9091"
+    volumes:
+      - ./data:/app/data
+      - ${CONTENT_DIR:-./content}:/app/content:ro
+    environment:
+      - SECRET_KEY=${SECRET_KEY:-change-me-in-production}
+      - DICTA_PASSWORD=${DICTA_PASSWORD:-}
+      - AZURE_SPEECH_KEY=${AZURE_SPEECH_KEY:-}
+      - AZURE_SPEECH_REGION=${AZURE_SPEECH_REGION:-}
+      - CONTENT_FILE=/app/content/${CONTENT_NAME:-sample.md}
+    restart: unless-stopped

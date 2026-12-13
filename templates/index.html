@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dicta</title>
+  <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">Dicta</div>
+    <nav class="tabs">
+      <button class="tab active" data-view="practice">练习</button>
+      <button class="tab" data-view="progress">进度</button>
+    </nav>
+    <span class="engine" id="engine" title=""></span>
+  </header>
+
+  <main>
+    <!-- Practice -->
+    <section id="view-practice" class="view">
+      <div class="toolbar">
+        <label>范围
+          <select id="scope"></select>
+        </label>
+        <label>顺序
+          <select id="order">
+            <option value="seq">按文档顺序</option>
+            <option value="shuffle">随机</option>
+          </select>
+        </label>
+        <span class="counter" id="counter"></span>
+      </div>
+
+      <article class="card" id="card">
+        <div class="card-meta">
+          <span id="section-label"></span>
+          <span class="chip" id="category"></span>
+          <span class="chip status" id="status"></span>
+        </div>
+        <h1 class="expression" id="expression" title="点击朗读"></h1>
+        <div class="stress" id="stress"></div>
+        <div class="meaning" id="meaning"></div>
+        <div class="note" id="note"></div>
+        <p class="sentence" id="sentence"></p>
+        <div class="history" id="history"></div>
+      </article>
+
+      <div class="controls">
+        <button class="btn" id="btn-prev" title="上一句（←）">←</button>
+        <button class="btn" id="btn-play" title="听标准发音（空格）">▶ 听</button>
+        <button class="btn toggle" id="btn-slow" title="慢速（S）">慢速</button>
+        <button class="btn record" id="btn-record" title="录音 / 停止（R）">● 录音</button>
+        <button class="btn" id="btn-mine" title="回放我的录音（P）" disabled>回放我的</button>
+        <button class="btn" id="btn-next" title="下一句（→）">→</button>
+      </div>
+
+      <section class="result" id="result" hidden>
+        <div class="score-big" id="score-big"></div>
+        <div class="subscores" id="subscores"></div>
+        <p class="result-msg" id="result-msg"></p>
+      </section>
+
+      <p class="keys">快捷键：空格 听 · R 录音/停止 · P 回放我的 · S 慢速 · ← → 切换</p>
+    </section>
+
+    <!-- Progress -->
+    <section id="view-progress" class="view" hidden>
+      <div class="stats" id="stats"></div>
+      <h2>按小节</h2>
+      <div class="sections" id="section-bars"></div>
+      <h2>高频问题词</h2>
+      <p class="hint">点一个词，练习所有包含它的句子。</p>
+      <div class="words" id="problem-words"></div>
+    </section>
+  </main>
+
+  <div class="toast" id="toast" hidden></div>
+
+  <script src="{{ url_for('static', filename='app.js') }}" defer></script>
+</body>
+</html>
