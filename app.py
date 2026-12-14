@@ -469,8 +469,9 @@ def api_compare():
     for pair in pairs[:30]:
         if not (isinstance(pair, list) and len(pair) == 2 and all(isinstance(w, str) for w in pair)):
             return jsonify(error="pairs must be [target, heard] strings"), 400
-        target, heard = (w.strip()[:40] for w in pair)
-        ok = all(re.fullmatch(r"[A-Za-z0-9'’\-.,!?]+", w) for w in (target, heard))
+        target, heard = (w.strip()[:80] for w in pair)
+        # a word, a hyphenated word or a few words
+        ok = all(re.fullmatch(r"[A-Za-z0-9'’\-.,!? ]+", w) and len(w.split()) <= 6 for w in (target, heard))
         out.append(phone_compare.compare(target, heard) if ok else None)
     return jsonify(results=out)
 

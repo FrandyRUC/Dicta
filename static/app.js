@@ -1333,8 +1333,12 @@ async function nearMisses(sentence, m) {
 /* A single word not heard as itself: judge it by how close the sound was. */
 async function judgeWordBySound(rec, m, engine, text) {
   const word = rec.item.word;
+  // each heard word, and the whole of it for words like high-order ("high odor")
   const heardWords = [...new Set(tokens(text))].slice(0, 6);
-  const res = (await comparePairs(heardWords.map((h) => [word, h]))).filter(Boolean);
+  const whole = tokens(text).join(" ");
+  const tries = heardWords.map((h) => [word, h]);
+  if (heardWords.length > 1 && tokens(text).length <= 6) tries.push([word, whole]);
+  const res = (await comparePairs(tries)).filter(Boolean);
   const best = res.sort((a, b) => a.distance - b.distance)[0];
   const base = { engine, heard: text, problems: new Set([0]), problemWords: [norm(word)] };
   if (!best) {

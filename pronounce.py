@@ -127,8 +127,9 @@ def phone_diff(target, heard):
 
 
 def near_miss(distance, target_len):
-    """One sound off, or two in a long word: close, not a different word."""
-    return distance == 1 or (distance == 2 and target_len >= 7)
+    """Close, not a different word: one sound off, or up to a third of the
+    sounds in longer words (high-order heard as "high odor": 2 of 6)."""
+    return 1 <= distance <= max(1, target_len // 3)
 
 
 class Dictionary:
@@ -166,14 +167,27 @@ class PhoneCompare:
     def __init__(self, dictionary=None):
         self.dictionary = dictionary or Dictionary()
 
+    def _parts(self, text):
+        """Phones and IPA pieces of a word or a few words; hyphenated words and
+        phrases are looked up part by part (high-order = high + order).
+        None if any part is not in the dictionary."""
+        words = [w for w in re.split(r"[\s\-]+", text.strip().lower().replace("’", "'")) if w]
+        words = [w.strip(".,!?;:") for w in words]
+        phones, pieces = [], []
+        for w in filter(None, words):
+            ph = self.dictionary.phones(w)
+            if not ph:
+                return None
+            phones += ph
+            pieces += arpabet_to_ipa(ph, parts=True)
+        return (phones, pieces) if phones else None
+
     def compare(self, target, heard):
-        tw = target.strip().lower().replace("’", "'")
-        hw = heard.strip().lower().replace("’", "'").strip(".,!?;:")
-        tp, hp = self.dictionary.phones(tw), self.dictionary.phones(hw)
-        if not tp or not hp:
+        t, h = self._parts(target), self._parts(heard)
+        if not t or not h:
             return None                     # can't tell: not judged
+        (tp, pieces), (hp, _) = t, h
         dist, marked = phone_diff(tp, hp)
-        pieces = arpabet_to_ipa(tp, parts=True)
         return {
             "target": target, "distance": dist,
             "near": dist > 0 and near_miss(dist, len(tp)),
@@ -195,6 +209,11 @@ class Pronouncer:
         phones = self.dictionary.phones(w)
         if phones:
             return {"ipa": f"/{arpabet_to_ipa(phones)}/", "source": "cmu"}
+        # hyphenated words the dictionary has part by part (high-order, long-term)
+        parts = [x for x in w.split("-") if x]
+        if len(parts) > 1 and all(self.dictionary.phones(x) for x in parts):
+            return {"ipa": "/" + "".join(arpabet_to_ipa(self.dictionary.phones(x)) for x in parts) + "/",
+                    "source": "cmu"}
         cached = self.store.pronunciation(w)
         if cached:
             return {"ipa": cached, "source": "model"}
