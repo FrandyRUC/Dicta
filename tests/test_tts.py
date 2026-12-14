@@ -75,6 +75,12 @@ def test_tts_route(tmp_path, monkeypatch):
     assert c.get("/api/tts", query_string={"text": "tune"}).status_code == 200
     assert c.get("/api/tts", query_string={"text": "tune hyperparameters"}).status_code == 200
     assert c.get("/api/tts", query_string={"text": "say anything I want"}).status_code == 404
+    # a clip the page found broken is dropped and made again on the next request
+    calls = []
+    monkeypatch.setattr(tts, "_post", lambda *a, **k: calls.append(1) or b"ID3new")
+    assert c.delete("/api/tts", query_string={"text": example}).get_json() == {"removed": True}
+    assert c.get("/api/tts", query_string={"text": example}).data == b"ID3new" and calls == [1]
+    assert c.delete("/api/tts", query_string={"text": "say anything I want"}).status_code == 404
 
 
 def test_retry_on_rate_limit(tmp_path, monkeypatch):
@@ -156,3 +162,36 @@ def test_version_changes_with_word_model(tmp_path):
     v1 = tts.Speaker(c).version
     c.OPENAI_TTS_WORD_MODEL = "tts-1"
     assert tts.Speaker(c).version != v1
+
+
+def test_word_on_the_main_model_is_read_as_an_utterance(tmp_path, monkeypatch):
+    """When the word model is gone (404) or set to the main model, a lone word
+    still goes in as "estimate." with the word style."""
+    import json as _json
+    bodies = []
+
+    def post(url, data, headers, timeout=30):
+        body = _json.loads(data)
+        bodies.append(body)
+        if body["model"] == "tts-1-hd":
+            raise tts.TTSError("HTTP 404: model not found", status=404)
+        return b"ID3"
+
+    monkeypatch.setattr(tts, "_post", post)
+    c = Cfg(); c.AUDIO_DIR = tmp_path; c.AZURE_SPEECH_KEY = ""; c.OPENAI_API_KEY = "sk"
+    tts.Speaker(c).audio_file("estimate")
+    assert [b["model"] for b in bodies] == ["tts-1-hd", "gpt-4o-mini-tts"]
+    assert bodies[1]["input"] == "estimate." and bodies[1]["instructions"] == tts.WORD_STYLE
+
+    bodies.clear()
+    c2 = Cfg(); c2.AUDIO_DIR = tmp_path / "b"; c2.AZURE_SPEECH_KEY = ""; c2.OPENAI_API_KEY = "sk"
+    c2.OPENAI_TTS_WORD_MODEL = "gpt-4o-mini-tts"
+    tts.Speaker(c2).audio_file("estimate")
+    assert bodies[0]["input"] == "estimate."
+
+
+def test_default_word_model_is_tts_1_hd(monkeypatch):
+    monkeypatch.delenv("OPENAI_TTS_WORD_MODEL", raising=False)
+    import config
+    importlib.reload(config)
+    assert config.Config.OPENAI_TTS_WORD_MODEL == "tts-1-hd"

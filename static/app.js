@@ -228,7 +228,7 @@ function speak(text, kind = "sentence") {
   state.playing = token;
   if (state.tts) {
     const a = new Audio(ttsUrl(text));
-    a.addEventListener("ended", () => finished(token));
+    a.addEventListener("ended", () => { if (!token.broken) finished(token); });
     a.addEventListener("playing", () => { if (!token.startedAt) token.startedAt = performance.now(); });
     a.addEventListener("pause", () => { if (!a.ended) token.wasPaused = true; });
     a.addEventListener("play", updatePlayButton);
@@ -249,6 +249,19 @@ function speak(text, kind = "sentence") {
       speakBrowser(text, browserRate(kind), token);
     };
     a.addEventListener("error", fallback, { once: true });
+    // A lone word comes back as a near-empty clip now and then (silent to the
+    // listener): read it with the browser's voice and have the server make it again.
+    if (kind === "word") {
+      a.addEventListener("loadedmetadata", () => {
+        if (Number.isFinite(a.duration) && a.duration < 0.25) {
+          token.broken = true;
+          console.warn(`audio for "${text}" is ${a.duration.toFixed(2)} s; using the browser voice`);
+          fetch(ttsUrl(text), { method: "DELETE" }).catch(() => {});
+          a.pause();
+          fallback();
+        }
+      }, { once: true });
+    }
     a.play().catch((e) => { if (e.name !== "AbortError") fallback(); });
     updatePlayButton();
     return done;

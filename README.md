@@ -60,7 +60,7 @@ AZURE_SPEECH_REGION=westus2
 | `AZURE_TTS_VOICE` | `en-US-AvaMultilingualNeural` | Azure voice for the model reading |
 | `OPENAI_API_KEY` | empty | OpenAI text-to-speech (used when Azure is not set) and sentence translation |
 | `OPENAI_TTS_MODEL` / `OPENAI_TTS_VOICE` | `gpt-4o-mini-tts` / `alloy` | OpenAI model and voice |
-| `OPENAI_TTS_WORD_MODEL` | `gpt-4o-mini-tts` | Model for single words (tts-1-hd is announced to shut down 2027-01-06) |
+| `OPENAI_TTS_WORD_MODEL` | `tts-1-hd` | Model for single words, which it reads clearly on their own. Announced to shut down 2027-01-06; words then fall back to `OPENAI_TTS_MODEL` |
 | `STT_PROVIDER` | `auto` | `auto` scores from OpenAI speech-to-text when `OPENAI_API_KEY` is set; `browser` keeps the browser's recogniser only |
 | `OPENAI_STT_MODEL` | `gpt-transcribe` | Speech-to-text model used for scoring |
 | `OPENAI_TEXT_MODEL` | `gpt-6-luna` | Translates each example sentence into Chinese, once (Responses API) |

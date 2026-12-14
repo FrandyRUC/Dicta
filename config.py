@@ -45,8 +45,10 @@ class Config:
     OPENAI_TTS_VOICE = os.environ.get("OPENAI_TTS_VOICE", "alloy")
     # Single words: the classic model says isolated words cleanly; the newer
     # model can blur a one-word input. Set to the same as OPENAI_TTS_MODEL to disable.
-    # tts-1-hd is announced to shut down on 2027-01-06
-    OPENAI_TTS_WORD_MODEL = os.environ.get("OPENAI_TTS_WORD_MODEL", "gpt-4o-mini-tts")
+    # Single words: tts-1-hd reads a lone word clearly; gpt-4o-mini-tts gave
+    # silent or near-silent clips for some words. tts-1-hd is announced to shut
+    # down on 2027-01-06; after that the words fall back to OPENAI_TTS_MODEL.
+    OPENAI_TTS_WORD_MODEL = os.environ.get("OPENAI_TTS_WORD_MODEL", "tts-1-hd")
     # Speech to text for scoring: "auto" uses OpenAI when OPENAI_API_KEY is set,
     # "browser" keeps the browser's own recogniser only.
     STT_PROVIDER = os.environ.get("STT_PROVIDER", "auto").lower()

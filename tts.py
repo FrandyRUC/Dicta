@@ -152,7 +152,9 @@ class Speaker:
 
     def _openai(self, text):
         c = self.config
-        main = lambda: openai_speech(text, c.OPENAI_API_KEY, c.OPENAI_TTS_MODEL, c.OPENAI_TTS_VOICE)
+        # a lone word goes in as a complete utterance ("estimate.") on any model
+        said = word_input(text) if is_single_word(text) else text
+        main = lambda: openai_speech(said, c.OPENAI_API_KEY, c.OPENAI_TTS_MODEL, c.OPENAI_TTS_VOICE)
         word_model = c.OPENAI_TTS_WORD_MODEL
         if not is_single_word(text) or not word_model or word_model == c.OPENAI_TTS_MODEL:
             return _with_retries(main)
@@ -160,7 +162,8 @@ class Speaker:
             return _with_retries(lambda: openai_speech(
                 word_input(text), c.OPENAI_API_KEY, word_model, c.OPENAI_TTS_VOICE))
         except TTSError as exc:
-            # e.g. the chosen voice only exists on the newer model
+            # e.g. the voice only exists on the newer model, or the word model
+            # has been shut down
             if exc.status in (400, 404):
                 return _with_retries(main)
             raise
