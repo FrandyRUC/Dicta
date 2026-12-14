@@ -1,0 +1,131 @@
+"use strict";
+
+/* Comparing what was said (as the speech recogniser wrote it) with the sentence.
+   Free of the DOM so it can be tested with real recogniser output
+   (tests/match_test.js). */
+
+function tokens(text) {
+  return text.match(/[A-Za-z0-9]+(?:['’\-][A-Za-z0-9]+)*/g) || [];
+}
+
+function norm(word) {
+  return word.toLowerCase().replace(/’/g, "'");
+}
+
+/* Contractions written out, so "I'd" and "I would" compare equal: the browser
+   recogniser writes them either way. */
+const CONTRACTIONS = {
+  "i'd": "i would", "i'm": "i am", "i've": "i have", "i'll": "i will",
+  "we're": "we are", "we've": "we have", "we'd": "we would", "we'll": "we will",
+  "you're": "you are", "they're": "they are", "it's": "it is", "that's": "that is",
+  "there's": "there is", "here's": "here is", "what's": "what is", "let's": "let us",
+  "don't": "do not", "doesn't": "does not", "didn't": "did not", "isn't": "is not",
+  "aren't": "are not", "wasn't": "was not", "can't": "can not", "cannot": "can not",
+  "won't": "will not", "shouldn't": "should not", "wouldn't": "would not",
+};
+
+/* One written word → the units compared when scoring. Hyphens split
+   ("trade-off" = "trade off"), contractions are written out, and a possessive
+   or plural s is dropped ("group's" = "groups" = "group"). */
+function tokenUnits(word) {
+  const w = norm(word);
+  const out = [];
+  for (const part of (CONTRACTIONS[w] || w).split(/[-\s]+/)) {
+    let u = part.replace(/'s$/, "").replace(/'/g, "");
+    if (u.length > 3 && u.endsWith("s") && !u.endsWith("ss")) u = u.slice(0, -1);
+    if (u) out.push(u);
+  }
+  return out;
+}
+
+function units(text) {
+  return tokens(text).flatMap(tokenUnits);
+}
+
+/* A model name or acronym the recogniser does not know as a word:
+   DeepFM, MMoE, XGBoost, CTR, ESMM, GPT-4, top-k is not (all lower case). */
+function isTechnical(word) {
+  return /[A-Z].*[A-Z]/.test(word) || /\d/.test(word);
+}
+
+/* Longest common subsequence: map from matched index in `a` to its index in `b`. */
+function lcsMatch(a, b) {
+  const n = a.length, m = b.length;
+  const dp = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+  for (let i = n - 1; i >= 0; i--)
+    for (let j = m - 1; j >= 0; j--)
+      dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+  const pairs = new Map();
+  let i = 0, j = 0;
+  while (i < n && j < m) {
+    if (a[i] === b[j]) { pairs.set(i, j); i++; j++; }
+    else if (dp[i + 1][j] >= dp[i][j + 1]) i++;
+    else j++;
+  }
+  return pairs;
+}
+
+/* The sentence's units, each marked technical or not. */
+function sentenceUnits(sentence) {
+  const out = [];
+  for (const tok of tokens(sentence)) {
+    const tech = isTechnical(tok);
+    for (const u of tokenUnits(tok)) out.push({ u, tech });
+  }
+  return out;
+}
+
+/* Join recogniser pieces that spell a technical unit: "deep fm" → "deepfm",
+   "m m o e" / "mmo e" → "mmoe". */
+function joinPieces(heard, techUnits) {
+  if (!techUnits.size) return heard;
+  const out = [];
+  let i = 0;
+  while (i < heard.length) {
+    let joined = false;
+    for (let len = Math.min(5, heard.length - i); len >= 2; len--) {
+      const s = heard.slice(i, i + len).join("");
+      if (techUnits.has(s)) { out.push(s); i += len; joined = true; break; }
+    }
+    if (!joined) out.push(heard[i++]);
+  }
+  return out;
+}
+
+/* Which units of the sentence were said.
+   Returns {n, said: Set of unit indices, lenient: Set of technical units
+   counted as said because the recogniser wrote something in their place}. */
+function matchSentence(sentence, heardText) {
+  const target = sentenceUnits(sentence);
+  const t = target.map((x) => x.u);
+  const techUnits = new Set(target.filter((x) => x.tech).map((x) => x.u));
+  const heard = joinPieces(units(heardText), techUnits);
+  const pairs = lcsMatch(t, heard);
+  const said = new Set(pairs.keys());
+  const lenient = new Set();
+  // A technical unit not matched: if the recogniser heard anything between the
+  // matched words around it, the speaker said something there. The recogniser
+  // cannot spell model names, so give it the benefit of the doubt.
+  for (let i = 0; i < t.length; i++) {
+    if (said.has(i) || !target[i].tech) continue;
+    let p = i - 1; while (p >= 0 && !said.has(p)) p--;
+    let q = i + 1; while (q < t.length && !said.has(q)) q++;
+    const hp = p >= 0 ? pairs.get(p) : -1;
+    const hq = q < t.length ? pairs.get(q) : heard.length;
+    if (hq - hp - 1 >= 1) lenient.add(i);
+  }
+  for (const i of lenient) said.add(i);
+  return { n: t.length, said, lenient, heard };
+}
+
+/* Has the speaker got to the end of the sentence? Most words heard, including
+   one of the last two. */
+function reachedEnd(sentence, heardText) {
+  const { n, said, heard } = matchSentence(sentence, heardText);
+  if (!n || !heard.length) return false;
+  return said.size >= 0.6 * n && (said.has(n - 1) || said.has(n - 2));
+}
+
+if (typeof module !== "undefined") {
+  module.exports = { tokens, norm, tokenUnits, units, isTechnical, lcsMatch, matchSentence, reachedEnd };
+}

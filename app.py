@@ -119,14 +119,21 @@ def api_today():
     _, items = load_content()
     stats = store.item_stats(Config.PASS_SCORE)
     today = store.today()
-    try:
-        extra = max(0, min(int(request.args.get("extra", 0)), 100))
-    except ValueError:
-        extra = 0
-    session_ = build_session(items, stats, today, Config.NEW_PER_DAY,
-                             Config.SESSION_SIZE, extra)
+    def arg(name, default, high):
+        try:
+            return max(0, min(int(request.args.get(name, default)), high))
+        except ValueError:
+            return default
+
+    extra = arg("extra", 0, 100)
+    new_per_day = arg("new", Config.NEW_PER_DAY, 30)
+    max_reviews = arg("reviews", Config.REVIEWS_PER_ROUND, Config.SESSION_SIZE)
+    session_ = build_session(items, stats, today, new_per_day, Config.SESSION_SIZE, extra,
+                             max_reviews=max_reviews)
     return jsonify(
         **session_,
+        new_per_day=new_per_day,
+        max_reviews=max_reviews,
         day=today.isoformat(),
         done=today in store.done_days(),
         streak=current_streak(),

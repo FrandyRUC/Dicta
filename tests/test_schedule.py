@@ -43,7 +43,7 @@ def test_session_order_and_quota():
     ), 85)
     s = build_session(its, st, D, new_per_day=4, size=25)
     kinds = [q["kind"] for q in s["queue"]]
-    assert kinds == ["review", "new", "new", "new", "weak"]
+    assert kinds == ["new", "review", "new", "new", "weak"]
     new_ids = [q["id"] for q in s["queue"] if q["kind"] == "new"]
     assert new_ids == ["i20", "i21", "i5"]           # top 25, then high priority
     assert "i2" not in [q["id"] for q in s["queue"]]
@@ -74,3 +74,27 @@ def test_achievements():
     assert {"first_pass", "first_100", "comeback", "smooth_all", "streak_3",
             "section_clear:1"} <= keys
     assert "streak_7" not in keys
+
+
+def test_reviews_capped_and_mixed_with_new():
+    its = items(40)
+    # 20 sentences passed once yesterday: all due for their second-day check today
+    st = stats_from_rows(rows(*[(f"i{k}", "2026-12-12", 90) for k in range(20)]), 85)
+    s = build_session(its, st, D, new_per_day=8, size=25, max_reviews=10)
+    kinds = [q["kind"] for q in s["queue"]]
+    assert s["counts"] == {"review": 10, "new": 8, "weak": 0}
+    assert s["reviews_left"] == 10
+    assert kinds[:2] == ["review", "new"] and "new" in kinds[:3]
+    assert max(i for i, k in enumerate(kinds) if k == "new") < 17   # spread, not piled at the end
+    # nothing new left: reviews are not capped
+    st_all = stats_from_rows(rows(*[(f"i{k}", "2026-12-12", 90) for k in range(40)]), 85)
+    s = build_session(its, st_all, D, new_per_day=8, size=25, max_reviews=10)
+    assert s["counts"]["review"] == 25
+
+
+def test_second_day_checks_come_before_older_reviews():
+    its = items(3)
+    st = stats_from_rows(rows(("i0", "2026-12-01", 90), ("i0", "2026-12-02", 90),   # stage 2, overdue
+                              ("i1", "2026-12-12", 90)), 85)                          # stage 1
+    s = build_session(its, st, D, new_per_day=0, size=25, max_reviews=1)
+    assert [q["id"] for q in s["queue"]] == ["i1", "i0"]   # no new: cap lifted, stage 1 first
