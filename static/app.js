@@ -24,7 +24,7 @@ const state = {
   hoverTimer: null,
   wordsPrefetched: null,
   ttsFailed: false,
-  ttsWarned: false,
+  lastSpeech: null,   // {text, via: "server" | "browser" | "none", why} of the last model reading
   token: null,        // Azure {token, region, at}
   auto: true,         // hands-free loop: listen → record → score → next
   autoGen: 0,         // bumped to cancel a pending automatic step
@@ -157,7 +157,7 @@ function ttsUrl(text) {
 function stopSpeech() {
   if ("speechSynthesis" in window) speechSynthesis.cancel();
   if (state.audio) { state.audio.pause(); state.audio = null; }
-  if (state.playing && state.playing.resolve) state.playing.resolve(false);
+  if (state.playing && state.playing.resolve) state.playing.resolve("stopped");
   state.playing = null;
   updatePlayButton();
 }
@@ -196,78 +196,220 @@ function togglePlay() {
   speak(item.example);
 }
 
-function finished(token) {
+/* How a model reading ends. speak() resolves with one of:
+   "ended"   it was played to the end, and the clip was checked to have sound in it;
+   "stopped" something else stopped it (the user, the next card, a recording);
+   "failed"  nothing could be played. Never treat this as heard: the automatic
+             loop stops and says so instead of going on to record. */
+function finished(token, how = "ended") {
   if (token.kind === "sentence" && token.startedAt && !token.wasPaused && !state.slow) {
     state.modelMs.set(token.text, performance.now() - token.startedAt);
   }
   if (state.playing === token) { state.playing = null; state.audio = null; updatePlayButton(); }
-  if (token.resolve) token.resolve(true);
+  if (token.resolve) token.resolve(how);
 }
 
-function speakBrowser(text, rate, token) {
-  if (!("speechSynthesis" in window)) { toast("这个浏览器不支持朗读"); finished(token); return; }
+function failSpeech(token, why) {
+  if (state.playing !== token) return;          // stopped in the meantime: not a failure
+  token.failure = why;
+  state.lastSpeech = { text: token.text, via: "none", why };
+  console.warn(`no model reading for "${token.text}": ${why}`);
+  reportClient("speech_failed", token.text, why);
+  toast(`标准音没播出来：${why}`, 4000);
+  finished(token, "failed");
+}
+
+/* The browser's own voice. Chrome drops an utterance spoken straight after
+   cancel(), stays silent while a cancelled reading was paused, and now and then
+   never starts at all; so: resume, wait a moment, watch that it starts, and try
+   once more before giving up. */
+function speakBrowser(text, rate, token, attempt = 0) {
+  if (!("speechSynthesis" in window)) { failSpeech(token, "这个浏览器不支持朗读"); return; }
+  if (state.playing !== token) return;
   const u = new SpeechSynthesisUtterance(text);
   if (!state.voice) state.voice = pickVoice();
   if (state.voice) u.voice = state.voice;
   u.lang = "en-US";
   u.rate = rate;
-  u.onstart = () => { token.startedAt = performance.now(); };
+  let started = false, settled = false, watch = null;
+  const settle = (fn) => { if (settled) return; settled = true; clearTimeout(watch); fn(); };
+  const retryOrFail = (why) => {
+    if (state.playing !== token) return;
+    if (attempt === 0) { setTimeout(() => speakBrowser(text, rate, token, 1), 250); return; }
+    failSpeech(token, `浏览器的声音也没读出来（${why}）`);
+  };
+  u.onstart = () => {
+    started = true;
+    if (!token.startedAt) token.startedAt = performance.now();
+    state.lastSpeech = { text, via: "browser", why: token.fallbackWhy || null };
+  };
   u.onpause = () => { token.wasPaused = true; };
-  u.onend = () => finished(token);
-  u.onerror = () => finished(token);
-  speechSynthesis.speak(u);
+  u.onend = () => settle(() => {
+    if (state.playing !== token) return;
+    if (started) finished(token);
+    else retryOrFail("没开始就结束了");
+  });
+  u.onerror = (e) => settle(() => retryOrFail(e.error || "出错"));
+  setTimeout(() => {
+    if (state.playing !== token || settled) return;
+    if (speechSynthesis.paused) speechSynthesis.resume();
+    speechSynthesis.speak(u);
+    watch = setTimeout(() => {
+      if (started || settled || state.playing !== token) return;
+      settle(() => { speechSynthesis.cancel(); retryOrFail("一直没开始"); });
+    }, 4000);
+  }, attempt ? 0 : 60);
   updatePlayButton();
 }
 
+/* ---------- checking the model clips ---------- */
+
+/* Texts whose server clip has been fetched, decoded and found to have sound;
+   and those still broken after being made again (read by the browser's voice
+   for the rest of this visit, without asking the server again). */
+const clipOk = new Set();
+const clipBad = new Map();
+let decodeCtx = null;
+
+/* Length and loudness of an audio clip; null when this browser cannot decode it. */
+async function analyzeClip(blob) {
+  try {
+    decodeCtx = decodeCtx || new OfflineAudioContext(1, 1, 44100);
+    const buf = await decodeCtx.decodeAudioData(await blob.arrayBuffer());
+    const data = buf.getChannelData(0);
+    const win = Math.max(1, Math.round(buf.sampleRate * 0.02));
+    let peak = 0, loudest = 0;
+    for (let i = 0; i < data.length; i += win) {
+      let sum = 0;
+      const end = Math.min(data.length, i + win);
+      for (let j = i; j < end; j++) {
+        const v = data[j];
+        sum += v * v;
+        if (v > peak) peak = v; else if (-v > peak) peak = -v;
+      }
+      loudest = Math.max(loudest, Math.sqrt(sum / (end - i)));
+    }
+    return { duration: buf.duration, peak, loudest };
+  } catch {
+    return null;
+  }
+}
+
+/* What is wrong with a clip, in words; null when it is fine or could not be judged. */
+function clipProblem(a) {
+  if (!a) return null;
+  if (a.duration < 0.25) return `只有 ${a.duration.toFixed(2)} 秒`;
+  if (a.loudest < 0.01) return "几乎没有声音";
+  return null;
+}
+
+async function fetchClip(text) {
+  const r = await fetch(ttsUrl(text));
+  if (r.status === 401) { location.href = "/login"; throw new Error("需要重新登录"); }
+  if (!r.ok) {
+    const msg = (await r.json().catch(() => ({}))).error || `HTTP ${r.status}`;
+    throw new Error(`服务器没生成出来（${msg}）`);
+  }
+  const blob = await r.blob();
+  const info = await analyzeClip(blob);
+  return { blob, info, problem: clipProblem(info) };
+}
+
+/* A clip that has been checked. A silent or truncated one is dropped on the
+   server and made once more; if that is broken too, `problem` says so. */
+async function goodClip(text) {
+  let c = await fetchClip(text);
+  for (let tries = 0; c.problem && tries < 1; tries++) {
+    reportClient("bad_clip", text, `${c.problem}${c.info ? `, ${c.info.duration.toFixed(2)} s` : ""}`);
+    await dropClip(text);
+    c = await fetchClip(text);
+  }
+  if (c.problem) { await dropClip(text); clipBad.set(text, c.problem); }
+  else { clipOk.add(text); clipBad.delete(text); }
+  return c;
+}
+
+function dropClip(text) {
+  clipOk.delete(text);
+  return fetch(ttsUrl(text), { method: "DELETE" }).catch(() => {});
+}
+
+/* Problems only the page can see go to the server log too. */
+function reportClient(event, text, detail) {
+  fetch("/api/client-log", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ event, text, detail }),
+  }).catch(() => {});
+}
+
 /* kind: "sentence", "phrase" (the expression) or "word".
-   Returns a promise: true when the reading ended, false when it was stopped. */
-function speak(text, kind = "sentence") {
+   opts.browser: use the browser's voice even when a natural voice is set up.
+   Returns a promise of "ended", "stopped" or "failed" (see finished()). */
+function speak(text, kind = "sentence", opts = {}) {
   stopSpeech();
   const token = { text, kind };
   const done = new Promise((resolve) => { token.resolve = resolve; });
   state.playing = token;
-  if (state.tts) {
-    const a = new Audio(ttsUrl(text));
-    a.addEventListener("ended", () => { if (!token.broken) finished(token); });
-    a.addEventListener("playing", () => { if (!token.startedAt) token.startedAt = performance.now(); });
-    a.addEventListener("pause", () => { if (!a.ended) token.wasPaused = true; });
-    a.addEventListener("play", updatePlayButton);
-    a.addEventListener("pause", updatePlayButton);
-    a.preservesPitch = true;
-    a.playbackRate = state.slow && kind !== "word" ? 0.8 : 1.0;
-    a.addEventListener("playing", () => { state.ttsFailed = false; }, { once: true });
-    state.audio = a;
-    const fallback = () => {
-      if (state.audio !== a) return;
-      state.audio = null;
-      state.playing = token;
-      state.ttsFailed = true;
-      if (!state.ttsWarned) {
-        state.ttsWarned = true;
-        toast("这一次自然语音没生成出来，临时用了浏览器的声音。下次播放会自动重试。", 4500);
-      }
-      speakBrowser(text, browserRate(kind), token);
-    };
-    a.addEventListener("error", fallback, { once: true });
-    // A lone word comes back as a near-empty clip now and then (silent to the
-    // listener): read it with the browser's voice and have the server make it again.
-    if (kind === "word") {
-      a.addEventListener("loadedmetadata", () => {
-        if (Number.isFinite(a.duration) && a.duration < 0.25) {
-          token.broken = true;
-          console.warn(`audio for "${text}" is ${a.duration.toFixed(2)} s; using the browser voice`);
-          fetch(ttsUrl(text), { method: "DELETE" }).catch(() => {});
-          a.pause();
-          fallback();
-        }
-      }, { once: true });
-    }
-    a.play().catch((e) => { if (e.name !== "AbortError") fallback(); });
-    updatePlayButton();
-    return done;
-  }
-  speakBrowser(text, browserRate(kind), token);
+  updatePlayButton();
+  if (state.tts && !opts.browser) speakServer(text, kind, token);
+  else speakBrowser(text, browserRate(kind), token);
   return done;
+}
+
+function useBrowserVoice(text, kind, token, why) {
+  if (state.playing !== token) return;
+  state.ttsFailed = true;
+  token.fallbackWhy = why;
+  console.warn(`model audio for "${text}": ${why}; using the browser voice`);
+  reportClient("tts_fallback", text, why);
+  toast(`标准音有问题（${why}），这次用浏览器的声音读`, 3500);
+  speakBrowser(text, browserRate(kind), token);
+}
+
+async function speakServer(text, kind, token) {
+  let src = ttsUrl(text), objectUrl = null;
+  if (clipBad.has(text)) { useBrowserVoice(text, kind, token, clipBad.get(text)); return; }
+  if (!clipOk.has(text)) {
+    // first time this clip is played on this page: listen to it before trusting it
+    let c = null;
+    try { c = await goodClip(text); } catch (e) { useBrowserVoice(text, kind, token, e.message); return; }
+    if (state.playing !== token) return;
+    if (c.problem) { useBrowserVoice(text, kind, token, c.problem); return; }
+    objectUrl = URL.createObjectURL(c.blob);
+    src = objectUrl;
+  }
+  if (state.playing !== token) return;
+  const a = new Audio(src);
+  const cleanup = () => { clearTimeout(watch); if (objectUrl) URL.revokeObjectURL(objectUrl); };
+  const fallback = (why) => {
+    if (state.audio !== a) return;
+    cleanup();
+    a.pause();
+    state.audio = null;
+    clipOk.delete(text);
+    useBrowserVoice(text, kind, token, why);
+  };
+  a.addEventListener("ended", () => { cleanup(); if (state.audio === a) finished(token); });
+  a.addEventListener("playing", () => {
+    if (!token.startedAt) token.startedAt = performance.now();
+    state.ttsFailed = false;
+    state.lastSpeech = { text, via: "server", why: null };
+  });
+  a.addEventListener("pause", () => { if (!a.ended) token.wasPaused = true; });
+  a.addEventListener("play", updatePlayButton);
+  a.addEventListener("pause", updatePlayButton);
+  a.addEventListener("error", () => fallback("播放器打不开这段音频"), { once: true });
+  a.preservesPitch = true;
+  a.playbackRate = state.slow && kind !== "word" ? 0.8 : 1.0;
+  state.audio = a;
+  // a clip that never starts (stalled download, a stuck player) must not hang the loop
+  const watch = setTimeout(() => { if (!token.startedAt && !a.paused) fallback("一直没开始播放"); }, 8000);
+  a.play().catch((e) => {
+    if (e.name === "AbortError") return;
+    fallback(e.name === "NotAllowedError" ? "浏览器不让自动播放，先点一下页面" : "播放失败");
+  });
+  updatePlayButton();
 }
 
 function browserRate(kind) {
@@ -275,19 +417,16 @@ function browserRate(kind) {
   return state.slow ? 0.72 : 0.95;
 }
 
-/* Warm the audio cache one request at a time; a newer call cancels the older queue. */
+/* Warm the audio cache one request at a time; a newer call cancels the older queue.
+   Each clip is checked on the way, so a silent one is remade before it is needed. */
 let prefetchGen = 0;
-const prefetched = new Set();
 
 async function warm(texts) {
   const gen = ++prefetchGen;
   for (const t of texts) {
     if (gen !== prefetchGen || state.ttsFailed) return;
-    if (prefetched.has(t)) continue;
-    try {
-      const r = await fetch(ttsUrl(t));
-      if (r.ok) { await r.blob(); prefetched.add(t); }
-    } catch { /* ignore */ }
+    if (clipOk.has(t) || clipBad.has(t)) continue;
+    try { await goodClip(t); } catch { /* the reading itself will say so */ }
   }
 }
 
@@ -879,8 +1018,14 @@ async function autoRun() {
   if (!item || state.recording) return;
   state.idleReason = null;
   setAutoState("🔊 先听标准发音", "listen");
-  const ended = await speak(item.example, item.isWord ? "word" : "sentence");
-  if (gen !== state.autoGen || !state.auto || !ended) return;
+  const how = await speak(item.example, item.isWord ? "word" : "sentence");
+  if (gen !== state.autoGen || !state.auto) return;
+  if (how === "failed") {
+    state.idleReason = "nosound";
+    setAutoState("标准音没播出来，先不录音。按回车再听一次，或按 R 直接录音", "idle");
+    return;
+  }
+  if (how !== "ended") return;
   await sleep(250);
   if (gen !== state.autoGen || !state.auto) return;
   await startRecording();
@@ -1911,8 +2056,8 @@ function wireTrendHover() {
 function switchView(name) {
   state.view = name;
   for (const t of document.querySelectorAll(".tab"))
-    t.classList.toggle("active", t.dataset.view === name || (name !== "progress" && t.dataset.view === "home"));
-  for (const v of ["home", "practice", "summary", "progress"]) $("view-" + v).hidden = v !== name;
+    t.classList.toggle("active", t.dataset.view === name || (!["progress", "check"].includes(name) && t.dataset.view === "home"));
+  for (const v of ["home", "practice", "summary", "progress", "check"]) $("view-" + v).hidden = v !== name;
   if (name !== "practice") { cancelAuto(); stopSpeech(); }
   if (name === "progress") renderProgress().catch((e) => toast(e.message));
   if (name === "home") loadToday().then(renderHome).catch((e) => toast(e.message));
@@ -1932,7 +2077,7 @@ function playRecording(path) {
 function wire() {
   for (const t of document.querySelectorAll(".tab")) t.addEventListener("click", () => {
     if (state.view === "practice" && state.session && state.session.done.size) {
-      leavePractice().then(() => { if (t.dataset.view === "progress") switchView("progress"); });
+      leavePractice().then(() => { if (t.dataset.view !== "home") switchView(t.dataset.view); });
       return;
     }
     switchView(t.dataset.view);

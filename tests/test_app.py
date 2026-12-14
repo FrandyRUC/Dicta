@@ -363,3 +363,34 @@ def test_static_files_carry_a_version(client):
     import re
     links = re.findall(r'(?:src|href)="(/static/[^"]+)"', html)
     assert links and all("?v=" in x for x in links), links
+
+
+def test_selfcheck_routes(client, monkeypatch):
+    import app as app_module
+    info = client.get("/api/selfcheck").get_json()
+    assert info["sample"]["sentence"] and info["sample"]["word"]
+    assert info["sample"]["word"] in info["sample"]["sentence"].lower()
+    assert set(info) >= {"tts", "stt", "azure", "translation", "sample"}
+
+    # live generation: only text from the bank, never cached
+    monkeypatch.setattr(app_module.speaker, "provider", "openai")
+    monkeypatch.setattr(app_module.speaker, "synthesise", lambda text: (b"ID3fresh", "tts-1-hd"))
+    r = client.post("/api/selfcheck/tts", json={"text": info["sample"]["word"]})
+    assert r.status_code == 200 and r.data == b"ID3fresh" and r.headers["X-Made-By"] == "tts-1-hd"
+    assert client.post("/api/selfcheck/tts", json={"text": "anything at all"}).status_code == 404
+
+    # the cache list holds only words with a clip on disk
+    monkeypatch.setattr(app_module.speaker, "cache_dir", app_module.Config.RECORDINGS_DIR.parent / "audio")
+    word = info["sample"]["word"]
+    path = app_module.speaker.cache_path(word)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"ID3")
+    words = client.get("/api/selfcheck/cache").get_json()["words"]
+    assert words == [{"text": word, "bytes": 3}]
+
+
+def test_client_log(client, caplog):
+    r = client.post("/api/client-log", json={"event": "tts_fallback", "text": "latency", "detail": "几乎没有声音"})
+    assert r.status_code == 200
+    assert any("tts_fallback" in m and "latency" in m for m in caplog.messages)
+    assert client.post("/api/client-log", json={"event": "anything"}).status_code == 400

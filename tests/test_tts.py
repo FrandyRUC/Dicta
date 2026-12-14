@@ -195,3 +195,23 @@ def test_default_word_model_is_tts_1_hd(monkeypatch):
     import config
     importlib.reload(config)
     assert config.Config.OPENAI_TTS_WORD_MODEL == "tts-1-hd"
+
+
+def test_word_model_refusal_is_reported(tmp_path, monkeypatch):
+    """A voice the word model lacks: the word is made by the main model, and synthesise() says so."""
+    import json as _json
+    models = []
+
+    def post(url, data, headers, timeout=30):
+        body = _json.loads(data)
+        models.append(body["model"])
+        if body["model"] == "tts-1-hd":
+            raise tts.TTSError("HTTP 400: voice not supported", status=400)
+        return b"ID3"
+
+    monkeypatch.setattr(tts, "_post", post)
+    c = Cfg(); c.AUDIO_DIR = tmp_path; c.AZURE_SPEECH_KEY = ""; c.OPENAI_API_KEY = "sk"
+    audio, made_by = tts.Speaker(c).synthesise("forward")
+    assert audio == b"ID3" and made_by == c.OPENAI_TTS_MODEL
+    assert models == ["tts-1-hd", c.OPENAI_TTS_MODEL]
+    assert not list(tmp_path.iterdir())          # synthesise() does not touch the cache
