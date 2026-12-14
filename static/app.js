@@ -1044,6 +1044,10 @@ async function stopRecording() {
     if (!result) { setAutoState(""); return; }
     showResult(rec.item, result);
     if (result.noSpeech) {
+      // Sound was recorded but the browser gave no text: counts as a try
+      // that did not pass (not saved), so the loop moves on instead of
+      // asking for the same thing again and again.
+      if (rec.vadSpoke) { unrecognised(rec); return; }
       setAutoState("没识别到语音，按回车再来一次", "idle");
       return;
     }
@@ -1162,13 +1166,40 @@ async function afterScore(rec, result, blob) {
   if (passed) {
     setAutoState(redWords ? "达标 ✓ 红色的词还可以更准，点一下单独听" : "达标 ✓ 马上下一句", "pass");
     autoLater(() => go(1), pause);
-  } else if (state.visitTries < 2) {
+  } else if (state.visitTries < SENTENCE_TRIES) {
     setAutoState("再听一遍，再读一次", "again");
     autoLater(autoRun, pause + 300);
   } else {
     requeue(item.id);
     setAutoState("先放过，过几句再回来练", "again");
     autoLater(() => go(1), pause + 400);
+  }
+}
+
+const WORD_TRIES = 3;       // tries at a word before moving on to the next
+const SENTENCE_TRIES = 2;   // tries at a sentence before moving on
+
+/* Recorded but not recognised: a try that did not pass, not saved. */
+function unrecognised(rec) {
+  const item = rec.item;
+  const s = state.session;
+  state.visitTries++;
+  state.lastPassed = false;
+  if (item.isWord && s && s.reps) { s.reps.set(norm(item.word), 0); if (current() === item) renderReps(item); }
+  if (s && !item.isWord) { s.combo = 0; renderCombo(); }
+  const max = item.isWord ? WORD_TRIES : SENTENCE_TRIES;
+  if (rec.gen !== state.autoGen || !state.auto) {
+    setAutoState("浏览器没识别出来，再说一次（R 录音）或按 → 下一个", "idle");
+    return;
+  }
+  if (state.visitTries < max) {
+    setAutoState(`浏览器没识别出来，再来一次（第 ${state.visitTries + 1}/${max} 次）`, "again");
+    autoLater(autoRun, 1200);
+  } else {
+    const later = s && !s.requeued.has(item.id);
+    requeue(item.id);
+    setAutoState(later ? `${max} 次没过，先换下一个，这个排到最后再练` : `${max} 次没过，先换下一个`, "again");
+    autoLater(() => go(1), 1200);
   }
 }
 
@@ -1201,12 +1232,13 @@ async function afterWordScore(rec, result) {
   } else if (passed) {
     setAutoState("说对了，再来一次就过关", "pass");
     autoLater(autoRun, 800);
-  } else if (state.visitTries < 4) {
-    setAutoState("再听一遍，再说一次", "again");
+  } else if (state.visitTries < WORD_TRIES) {
+    setAutoState(`再听一遍，再说一次（第 ${state.visitTries + 1}/${WORD_TRIES} 次）`, "again");
     autoLater(autoRun, 1000);
   } else {
+    const later = !s.requeued.has(rec.item.id);
     requeue(rec.item.id);
-    setAutoState("先放过，过几个词再回来", "again");
+    setAutoState(later ? `${WORD_TRIES} 次没过，先换下一个，这个词排到最后再练` : `${WORD_TRIES} 次没过，先换下一个`, "again");
     autoLater(() => go(1), 1200);
   }
 }
