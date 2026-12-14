@@ -7,7 +7,7 @@ import urllib.request
 from flask import Flask, jsonify, redirect, render_template, request, send_file, session, url_for
 
 from config import Config
-from db import (ACHIEVEMENTS, STAGES, Store, achievement_info, build_session, check_achievements,
+from db import (ACHIEVEMENTS, STAGES, stuck_items, Store, achievement_info, build_session, check_achievements,
                 item_schedule, streak)
 from parser import parse_file, tokens
 from pronounce import Pronouncer
@@ -324,6 +324,7 @@ def api_summary():
                     "first_score": round(first["score"]), "first_day": first["day"],
                     "latest_score": round(latest["score"])}
     return jsonify(
+        stuck=len(stuck_items(items, stats)),
         practised=len(practised),
         passed=len(passed),
         attempts=store.today_count(),
@@ -353,6 +354,7 @@ def api_progress():
         totals=totals,
         sections=list(by_section.values()),
         problem_words=[{"word": w, "count": c} for w, c in store.problem_words()],
+        stuck=stuck_items(items, stats),
         today=store.today_count(),
         streak=current_streak(),
         achievements=[{**achievement_info(k, sections), "unlocked_at": v["unlocked_at"]}

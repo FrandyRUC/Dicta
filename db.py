@@ -340,9 +340,39 @@ def new_order(items):
     return [item for _, item in sorted(enumerate(items), key=rank)]
 
 
+# Days to wait before a never-passed sentence comes back, by days it was missed.
+WEAK_WAITS = {1: 1, 2: 2, 3: 4}
+WEAK_WAIT_MAX = 7
+STUCK_DAYS = 3      # missed on this many days: listed as stuck
+
+
+def weak_wait(fail_days):
+    return WEAK_WAITS.get(fail_days, WEAK_WAIT_MAX)
+
+
+def weak_next_day(stat):
+    """When a sentence tried but never passed comes back: the more days it
+    was missed, the longer it rests, so a sentence that keeps failing does
+    not come up every day."""
+    last = max(_day(d) for d in stat["days"])
+    return last + timedelta(days=weak_wait(len(stat["days"])))
+
+
 def weak_due(stat, today):
-    """A sentence tried but never passed comes back the next day."""
-    return True
+    return _day(today) >= weak_next_day(stat)
+
+
+def stuck_items(items, stats):
+    """Sentences never passed after trying on STUCK_DAYS or more days."""
+    out = []
+    for item in items:
+        s = stats.get(item["id"])
+        if s and not s["good_days"] and len(s["days"]) >= STUCK_DAYS:
+            out.append({"id": item["id"], "section": item["section"], "expression": item.get("expression", ""),
+                        "example": item.get("example", ""), "fail_days": len(s["days"]),
+                        "best": round(s["best"]), "next_day": weak_next_day(s).isoformat()})
+    out.sort(key=lambda x: (-x["fail_days"], x["best"]))
+    return out
 
 
 def _interleave(a, b):

@@ -1,6 +1,7 @@
 from datetime import date
 
-from db import build_session, check_achievements, item_schedule, item_stage, stats_from_rows, streak
+from db import (build_session, check_achievements, item_schedule, item_stage, stats_from_rows,
+                stuck_items, streak, weak_due)
 
 D = date(2026, 12, 13)
 
@@ -110,3 +111,18 @@ def test_second_day_checks_come_before_older_reviews():
                               ("i1", "2026-12-12", 90)), 85)                          # stage 1
     s = build_session(its, st, D, new_per_day=0, size=10)
     assert [q["id"] for q in s["queue"]] == ["i1", "i0"]   # stage 1 first
+
+
+def test_sentences_that_keep_failing_rest_longer():
+    one = stats_from_rows(rows(("a", "2026-12-12", 40)), 85)["a"]
+    assert weak_due(one, D)                                   # missed once: back next day
+    three = stats_from_rows(rows(("a", "2026-12-08", 40), ("a", "2026-12-10", 50), ("a", "2026-12-12", 60)), 85)["a"]
+    assert not weak_due(three, D)                              # missed on 3 days: waits 4
+    assert weak_due(three, date(2026, 12, 16))
+    its = items(3)
+    st = stats_from_rows(rows(("i0", "2026-12-08", 40), ("i0", "2026-12-10", 50), ("i0", "2026-12-12", 60),
+                              ("i1", "2026-12-12", 40)), 85)
+    s = build_session(its, st, D, new_per_day=0, size=10)
+    assert [q["id"] for q in s["queue"]] == ["i1"]
+    stuck = stuck_items(its, st)
+    assert [x["id"] for x in stuck] == ["i0"] and stuck[0]["fail_days"] == 3 and stuck[0]["next_day"] == "2026-12-16"

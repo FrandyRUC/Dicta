@@ -529,6 +529,14 @@ function startFree(sectionNumber, startId) {
   startSession({ mode: "free", section: sectionNumber, queue, pos });
 }
 
+/* Practise a given list of sentences, starting at `startId`. */
+function startList(ids, startId, label) {
+  const queue = ids.map((id) => ({ id, kind: "free" }));
+  if (!queue.length) return;
+  const at = Math.max(0, ids.indexOf(startId));
+  startSession({ mode: "list", label, queue: [...queue.slice(at), ...queue.slice(0, at)], pos: 0 });
+}
+
 /* Drill all problem words one at a time, starting at `fromWord`. */
 function startDrill(fromWord) {
   const words = state.problemWords || [];
@@ -635,6 +643,7 @@ function renderRunbar() {
     const sec = state.sections.find((x) => x.number === s.section);
     label = `自由练习 · 第 ${s.section} 节${sec ? " " + sec.title.split(" — ")[0] : ""}`;
   } else if (s.mode === "drill") label = s.tail ? "顺手练几个问题词" : "问题词单练";
+  else if (s.mode === "list") label = s.label;
   $("run-label").textContent = label;
   renderAutoButton();
 }
@@ -1559,12 +1568,15 @@ function renderSummary(s, sum) {
   if (s.completed) {
     if (s.mode === "today") title = s.wasDone ? "这一组练完了 🎉" : "今天的任务完成了 🎉";
     else if (s.mode === "free") title = `第 ${s.section} 节练完了 🎉`;
+    else if (s.mode === "list") title = "这几句练完了";
     else title = "问题词练完了 🎉";
   }
   $("sum-title").textContent = title;
   const mins = Math.max(1, Math.round((Date.now() - s.started) / 60000));
-  $("sum-sub").textContent = s.done.size
-    ? `这一组用了大约 ${mins} 分钟。` : "这一组还没有录音。";
+  $("sum-sub").textContent = (s.done.size
+    ? `这一组用了大约 ${mins} 分钟。` : "这一组还没有录音。") +
+    (s.mode === "today" && sum && sum.stuck
+      ? ` 另外有 ${sum.stuck} 句最近总卡，已经放慢出现的频率，可以到进度页单独看看。` : "");
 
   const streakN = sum ? sum.streak : 0;
   const unit = s.mode === "drill" ? "个" : "句";
@@ -1665,6 +1677,12 @@ async function renderProgress() {
   $("badges").innerHTML = p.achievements.map(badgeHtml).join("") +
     (locked ? `<div class="badge locked"><span>🔒</span><b>还有 ${locked} 个</b><small>练下去就知道是什么</small></div>` : "");
 
+  state.stuck = p.stuck;
+  $("stuck-block").hidden = !p.stuck.length;
+  $("stuck").innerHTML = p.stuck.map((x) => `<button class="stuck-row" data-id="${x.id}">
+      <span class="stuck-text">${escapeHtml(x.example)}</span>
+      <small>没过 ${x.fail_days} 天 · 最好 ${x.best} 分 · 下次 ${shortDate(x.next_day)}</small>
+    </button>`).join("");
   state.problemWords = p.problem_words.map((w) => w.word);
   $("btn-drill-all").hidden = !p.problem_words.length;
   const words = $("problem-words");
@@ -1725,6 +1743,10 @@ function wire() {
     const b = e.target.closest(".word"); if (b) startDrill(b.dataset.word);
   });
   $("btn-drill-all").addEventListener("click", () => startDrill((state.problemWords || [])[0]));
+  $("stuck").addEventListener("click", (e) => {
+    const b = e.target.closest(".stuck-row");
+    if (b) startList((state.stuck || []).map((x) => x.id), b.dataset.id, "总卡的句子");
+  });
   $("btn-drill-say").addEventListener("click", () => { const it = current(); if (it && it.isWord) { cancelAuto(); speak(it.word, "word"); } });
   $("contexts").addEventListener("click", (e) => {
     const c = e.target.closest(".context");
