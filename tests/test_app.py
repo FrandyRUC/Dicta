@@ -316,3 +316,15 @@ def test_heard_text_and_word_recording_kept(client):
     assert client.get("/api/recordings/word-ran/latest").data == b"w1"
     assert client.post("/api/recordings", data={"word": "../x", "audio": (io.BytesIO(b"x"), "a.webm", "audio/webm")},
                        content_type="multipart/form-data").status_code == 400
+
+
+def test_compare_marks_the_sound_that_was_off(client):
+    r = client.post("/api/compare", json={"pairs": [["metrics", "matrix"], ["rolled", "Road."],
+                                                    ["engagement", "arrangement"], ["DeepFM", "deep"], ["x y", "z"]]})
+    res = r.get_json()["results"]
+    bad = lambda x: [s["text"] for s in x["segments"] if s["bad"]]
+    assert res[0]["near"] and bad(res[0]) == ["e"] and not res[0]["short"]
+    assert res[1]["near"] and bad(res[1]) == ["l"]
+    assert not res[2]["near"] and res[2]["distance"] == 4
+    assert res[3] is None and res[4] is None
+    assert client.post("/api/compare", json={"pairs": [["a"]]}).status_code == 400

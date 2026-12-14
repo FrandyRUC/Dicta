@@ -778,7 +778,7 @@ function toggleZh() {
 
 /* Render `text` as individually speakable words.
    keys: stems to highlight; problems: Set of word indices to mark as mispronounced */
-function renderWords(el, text, keys, problems) {
+function renderWords(el, text, keys, problems, near) {
   el.innerHTML = "";
   const parts = text.split(/([A-Za-z0-9]+(?:['’\-][A-Za-z0-9]+)*)/);
   let wi = 0;
@@ -789,7 +789,8 @@ function renderWords(el, text, keys, problems) {
     span.className = "w";
     span.textContent = part;
     if (keys && keys.has(stem(part))) span.classList.add("key");
-    if (problems && problems.has(wi)) span.classList.add("bad");
+    if (near && near.has(wi)) span.classList.add("near");
+    else if (problems && problems.has(wi)) span.classList.add("bad");
     span.title = "点击或停留单独听";
     span.addEventListener("click", () => {
       cancelHover(); cancelAuto(); speak(part, "word");
@@ -802,8 +803,8 @@ function renderWords(el, text, keys, problems) {
   }
 }
 
-function renderSentence(item, problems) {
-  renderWords($("sentence"), item.example, keyStems(item), problems);
+function renderSentence(item, problems, near) {
+  renderWords($("sentence"), item.example, keyStems(item), problems, near);
 }
 
 /* ---------- hover to hear a word ---------- */
@@ -1298,6 +1299,50 @@ function heardText(rec) {
   return [...rec.heard, rec.interim || ""].join(" ");
 }
 
+/* ---------- by sound: near misses ---------- */
+
+async function comparePairs(pairs) {
+  if (!pairs.length) return [];
+  try {
+    return (await api("/api/compare", { method: "POST", body: JSON.stringify({ pairs }) })).results;
+  } catch { return pairs.map(() => null); }
+}
+
+/* Correct IPA with the sounds to watch marked, as HTML. */
+function ipaHtml(segments) {
+  return "/" + segments.map((s) => s.bad ? `<b class="off">${escapeHtml(s.text)}</b>` : escapeHtml(s.text)).join("") + "/";
+}
+
+/* Words heard as a similar-sounding word: unit index → {w, word, segments, short}. */
+async function nearMisses(sentence, m) {
+  const cands = nearCandidates(sentence, m);
+  const res = await comparePairs(cands.map((c) => [c.word, c.heard]));
+  const out = new Map();
+  cands.forEach((c, k) => { if (res[k] && res[k].near) out.set(c.unit, { ...c, ...res[k] }); });
+  return out;
+}
+
+/* A single word not heard as itself: judge it by how close the sound was. */
+async function judgeWordBySound(rec, m, engine, text) {
+  const word = rec.item.word;
+  const heardWords = [...new Set(tokens(text))].slice(0, 6);
+  const res = (await comparePairs(heardWords.map((h) => [word, h]))).filter(Boolean);
+  const best = res.sort((a, b) => a.distance - b.distance)[0];
+  const base = { engine, heard: text, problems: new Set([0]), problemWords: [norm(word)] };
+  if (!best) {
+    // nothing heard that the dictionary knows: the recogniser can't be trusted here
+    return { ...base, score: 0, noSpeech: true, message: "这次没判准（识别出的内容查不到读音），不算。再说一次。" };
+  }
+  if (best.near && best.short) {
+    return { ...base, score: 85, segments: best.segments,
+      message: "很接近了。这么短的词识别本身不太准，这次算过。标出来的音可以再留意一下。" };
+  }
+  if (best.near) {
+    return { ...base, score: 60, segments: best.segments, message: "接近了，注意标出来的那个音，再听一遍标准发音。" };
+  }
+  return { ...base, score: 0, message: "和这个词差得比较多，再听一遍标准发音试试。" };
+}
+
 /* Text of a recording from OpenAI; null when that did not work. */
 async function transcribe(blob, reference) {
   const fd = new FormData();
@@ -1347,12 +1392,16 @@ async function assessBrowser(rec) {
         : "没听到声音，再试一次。这次不记成绩。",
     };
   }
-  const score = Math.round((m.said.size / m.n) * 100);
+  if (rec.item.isWord && m.said.size < m.n) return judgeWordBySound(rec, m, engine, text);
+  const near = await nearMisses(rec.item.example, m);
+  const score = Math.round(((m.said.size + 0.5 * near.size) / m.n) * 100);
   const problemUnits = new Set([...Array(m.n).keys()].filter((i) => !m.said.has(i)));
+  const nearWords = new Map([...near.values()].map((c) => [c.w, c]));
   return {
     engine,
     score,
     heard: text,
+    near: nearWords,
     ...mapUnitProblems(rec.item.example, problemUnits),
     message: engine === "openai"
       ? "看每个词有没有说到，语调和音素细节在 v0.3 加入。红色的词点一下可以单独听。"
@@ -1521,13 +1570,21 @@ function showResult(item, r) {
     `<div class="sub"><span>${label}</span><div class="bar"><i style="width:${v}%" data-band="${band(v)}"></i></div><b>${v}</b></div>`,
   ).join("");
   $("result-msg").textContent = r.message || "";
+  if (r.segments && item.isWord && item === current()) $("drill-ipa").innerHTML = ipaHtml(r.segments);
+  if (r.near && r.near.size) {
+    const n = document.createElement("span");
+    n.className = "near-list";
+    n.innerHTML = "接近（各算半分），注意标出的音：" + [...r.near.values()].map((c) =>
+      `<span class="near-item">${escapeHtml(c.word)} ${ipaHtml(c.segments)}</span>`).join("　");
+    $("result-msg").appendChild(n);
+  }
   if (state.showHeard && r.heard !== undefined) {
     const h = document.createElement("small");
     h.className = "heard";
     h.textContent = `识别到：${r.heard || "（空）"}`;
     $("result-msg").appendChild(h);
   }
-  if (item === current()) renderSentence(item, r.problems);
+  if (item === current() && !item.isWord) renderSentence(item, r.problems, r.near);
 }
 
 /* ---------- finishing a round ---------- */

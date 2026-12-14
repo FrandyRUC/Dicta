@@ -11,7 +11,7 @@ from config import Config
 from db import (ACHIEVEMENTS, STAGES, stuck_items, trend, Store, achievement_info, build_session, check_achievements,
                 item_schedule, streak)
 from parser import parse_file, tokens
-from pronounce import Pronouncer
+from pronounce import PhoneCompare, Pronouncer
 from stt import STTError, Transcriber
 from translate import TranslationError, Translator
 from tts import Speaker, TTSError
@@ -21,6 +21,7 @@ app.config.from_object(Config)
 store = Store(Config.DATABASE, Config.TIMEZONE)
 translator = Translator(Config, store)
 pronouncer = Pronouncer(Config, store)
+phone_compare = PhoneCompare(pronouncer.dictionary)
 transcriber = Transcriber(Config)
 app.logger.setLevel(logging.INFO)
 speaker = Speaker(Config)
@@ -443,6 +444,22 @@ def api_translation(item_id):
     except TranslationError as exc:
         app.logger.warning("translation failed: %s", exc)
         return jsonify(error=f"translation failed: {exc}"), 502
+
+
+@app.route("/api/compare", methods=["POST"])
+@login_required
+def api_compare():
+    """How close each heard word is to its target, by dictionary phones.
+    Body: {"pairs": [[target, heard], ...]}; null where either word is unknown."""
+    pairs = (request.get_json(silent=True) or {}).get("pairs") or []
+    out = []
+    for pair in pairs[:30]:
+        if not (isinstance(pair, list) and len(pair) == 2 and all(isinstance(w, str) for w in pair)):
+            return jsonify(error="pairs must be [target, heard] strings"), 400
+        target, heard = (w.strip()[:40] for w in pair)
+        ok = all(re.fullmatch(r"[A-Za-z0-9'’\-.,!?]+", w) for w in (target, heard))
+        out.append(phone_compare.compare(target, heard) if ok else None)
+    return jsonify(results=out)
 
 
 @app.route("/api/ipa/<word>")

@@ -137,7 +137,28 @@ function matchSentence(sentence, heardText) {
     if (hq - hp - 1 >= 1) lenient.add(i);
   }
   for (const i of lenient) said.add(i);
-  return { n: t.length, said, lenient, heard };
+  return { n: t.length, said, lenient, heard, pairs };
+}
+
+/* Words of the sentence that were not matched but have exactly one other heard
+   word in their place ("metrics" heard as "matrix"): [{w: word index, word, heard}].
+   These are checked by sound (/api/compare) for near misses. */
+function nearCandidates(sentence, m) {
+  const toks = tokens(sentence);
+  const unitTok = [];                       // unit index → word index, if the word is one unit
+  toks.forEach((tok, w) => { const us = tokenUnits(tok); for (const _ of us) unitTok.push(us.length === 1 ? w : -1); });
+  const out = [];
+  for (let i = 0; i < m.n; i++) {
+    if (m.said.has(i) || unitTok[i] < 0) continue;
+    let p = i - 1; while (p >= 0 && !m.said.has(p)) p--;
+    let q = i + 1; while (q < m.n && !m.said.has(q)) q++;
+    if (q - p - 1 !== 1) continue;          // more than one word missing here
+    const hp = p >= 0 ? m.pairs.get(p) : -1;
+    const hq = q < m.n ? m.pairs.get(q) : m.heard.length;
+    if (hq - hp - 1 !== 1) continue;        // nothing, or several words, heard in its place
+    out.push({ unit: i, w: unitTok[i], word: toks[unitTok[i]], heard: m.heard[hp + 1] });
+  }
+  return out;
 }
 
 /* Has the speaker got to the end of the sentence? Most words heard, including
@@ -149,5 +170,5 @@ function reachedEnd(sentence, heardText) {
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { tokens, norm, tokenUnits, units, isTechnical, lcsMatch, matchSentence, reachedEnd };
+  module.exports = { tokens, norm, tokenUnits, units, isTechnical, lcsMatch, matchSentence, nearCandidates, reachedEnd };
 }
