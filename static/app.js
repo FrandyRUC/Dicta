@@ -923,7 +923,7 @@ async function startRecording() {
     return;
   }
   const rec = { stream, chunks: [], heard: [], recognition: null, item, gen, noSpeech: false, active: true };
-  setAutoState("准备中…", "busy");
+  setAutoState("准备中…听到「嘀」再开口", "busy");
 
   if (state.engine === "browser") {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -953,7 +953,9 @@ async function startRecording() {
       });
       r.onerror = (e) => { if (e.error === "not-allowed" || e.error === "service-not-allowed") rec.recogFailed = true; };
       try { r.start(); rec.recognition = r; } catch { rec.recognition = null; }
-      if (rec.recognition) await Promise.race([listening, sleep(1500)]);
+      // With OpenAI scoring the recording itself is what counts: start at once.
+      // Waiting here (up to 1.5 s) made people speak before recording began.
+      if (rec.recognition && state.stt !== "openai") await Promise.race([listening, sleep(1500)]);
     }
   }
 
@@ -1099,7 +1101,7 @@ function playMine() {
 /* ---------- after a score: save, celebrate, move on ---------- */
 
 async function afterScore(rec, result, blob) {
-  if (rec.item.isWord) return afterWordScore(rec, result);
+  if (rec.item.isWord) return afterWordScore(rec, result, blob);
   const s = state.session;
   const item = rec.item;
   const passed = result.score >= state.passScore;
@@ -1114,7 +1116,7 @@ async function afterScore(rec, result, blob) {
         item_id: item.id, engine: result.engine, score: result.score,
         accuracy: result.accuracy ?? null, fluency: result.fluency ?? null,
         completeness: result.completeness ?? null, prosody: result.prosody ?? null,
-        problem_words: result.problemWords,
+        problem_words: result.problemWords, heard: result.heard ?? null,
       }),
     });
   } catch (e) {
@@ -1217,7 +1219,7 @@ function unrecognised(rec) {
 }
 
 /* One try at a single word: two correct in a row clears it. */
-async function afterWordScore(rec, result) {
+async function afterWordScore(rec, result, blob) {
   const s = state.session;
   const word = norm(rec.item.word);
   const passed = result.score >= state.passScore;
@@ -1226,8 +1228,9 @@ async function afterWordScore(rec, result) {
   s.done.add(rec.item.id);
   api("/api/word-attempts", {
     method: "POST",
-    body: JSON.stringify({ word, score: result.score, cleared: passed }),
+    body: JSON.stringify({ word, score: result.score, cleared: passed, heard: result.heard ?? null }),
   }).catch((e) => toast("没保存上：" + e.message));
+  uploadRecording(null, blob, result.score, word);
   if (passed) { s.passed.add(rec.item.id); fx.pass(); celebrate("过 ✓"); }
   if (current() === rec.item) renderReps(rec.item);
 
@@ -1264,10 +1267,10 @@ function requeue(id) {
   renderRunbar();
 }
 
-function uploadRecording(itemId, blob, score) {
+function uploadRecording(itemId, blob, score, word = null) {
   if (!blob || !blob.size) return;
   const fd = new FormData();
-  fd.append("item_id", itemId);
+  if (word) fd.append("word", word); else fd.append("item_id", itemId);
   fd.append("score", String(score));
   const type = (blob.type || "audio/webm").split(";")[0];
   const ext = { "audio/mp4": "m4a", "audio/ogg": "ogg" }[type] || "webm";
@@ -1320,6 +1323,7 @@ async function assessBrowser(rec) {
       if (heardText(rec).trim()) { text = heardText(rec); engine = "browser"; }
     }
   }
+  rec.heardFinal = text || "";
   const m = matchSentence(rec.item.example, text || "");
   if (!m.heard.length) {
     const spoke = rec.vad && rec.vadSpoke;
@@ -1335,6 +1339,7 @@ async function assessBrowser(rec) {
   return {
     engine,
     score,
+    heard: text,
     ...mapUnitProblems(rec.item.example, problemUnits),
     message: engine === "openai"
       ? "看每个词有没有说到，语调和音素细节在 v0.3 加入。红色的词点一下可以单独听。"
@@ -1503,6 +1508,12 @@ function showResult(item, r) {
     `<div class="sub"><span>${label}</span><div class="bar"><i style="width:${v}%" data-band="${band(v)}"></i></div><b>${v}</b></div>`,
   ).join("");
   $("result-msg").textContent = r.message || "";
+  if (state.showHeard && r.heard !== undefined) {
+    const h = document.createElement("small");
+    h.className = "heard";
+    h.textContent = `识别到：${r.heard || "（空）"}`;
+    $("result-msg").appendChild(h);
+  }
   if (item === current()) renderSentence(item, r.problems);
 }
 
@@ -1875,6 +1886,11 @@ function wire() {
     state.pauseMs = Number(e.target.value);
     store.set("pauseMs", state.pauseMs);
   });
+  $("show-heard").checked = state.showHeard;
+  $("show-heard").addEventListener("change", (e) => {
+    state.showHeard = e.target.checked;
+    store.set("showHeard", state.showHeard);
+  });
   $("sound-fx").checked = state.soundFx;
   $("sound-fx").addEventListener("change", (e) => {
     state.soundFx = e.target.checked;
@@ -1930,6 +1946,7 @@ function wire() {
 async function init() {
   state.hoverSpeak = store.get("hoverSpeak", true);
   state.soundFx = store.get("soundFx", true);
+  state.showHeard = store.get("showHeard", false);
   state.auto = store.get("auto", true);
   state.pauseMs = [1500, 2000, 3000].includes(store.get("pauseMs", 2000)) ? store.get("pauseMs", 2000) : 2000;
   wire();

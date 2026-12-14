@@ -312,3 +312,4 @@ h2 { font-size: 16px; margin: 32px 0 12px; }
 .trend-table table { border-collapse: collapse; margin-top: 6px; }
 .trend-table th, .trend-table td { padding: 3px 12px 3px 0; text-align: left; font-variant-numeric: tabular-nums; }
 @media (max-width: 640px) { .trend { grid-template-columns: 1fr; } }
+.result-msg .heard { display: block; margin-top: 4px; color: var(--muted); font-size: 12px; }

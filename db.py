@@ -102,6 +102,11 @@ class Store:
         path.parent.mkdir(parents=True, exist_ok=True)
         with self._conn() as conn:
             conn.executescript(SCHEMA)
+            # added later: the text the recogniser heard, for checking scores
+            for table in ("attempts", "word_attempts"):
+                cols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+                if "heard" not in cols:
+                    conn.execute(f"ALTER TABLE {table} ADD COLUMN heard TEXT")
 
     def _conn(self):
         conn = sqlite3.connect(self.path)
@@ -117,16 +122,16 @@ class Store:
     # ---------- attempts ----------
 
     def add_attempt(self, item_id, engine, score, accuracy=None, fluency=None,
-                    completeness=None, prosody=None, problem_words=()):
+                    completeness=None, prosody=None, problem_words=(), heard=None):
         now = self.now()
         words = sorted({w.lower() for w in problem_words if w})
         with self._conn() as conn:
             conn.execute(
                 "INSERT INTO attempts (item_id, created_at, day, engine, score, accuracy,"
-                " fluency, completeness, prosody, problem_words)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " fluency, completeness, prosody, problem_words, heard)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (item_id, now.isoformat(timespec="seconds"), now.date().isoformat(), engine,
-                 score, accuracy, fluency, completeness, prosody, json.dumps(words)),
+                 score, accuracy, fluency, completeness, prosody, json.dumps(words), heard),
             )
 
     def item_stats(self, pass_score):
@@ -162,12 +167,14 @@ class Store:
                     counts[w] += 1
         return counts.most_common(limit)
 
-    def add_word_attempt(self, word, score, cleared):
+    def add_word_attempt(self, word, score, cleared, heard=None):
         now = self.now()
         with self._conn() as conn:
             conn.execute(
-                "INSERT INTO word_attempts (word, created_at, day, score, cleared) VALUES (?, ?, ?, ?, ?)",
-                (word, now.isoformat(timespec="seconds"), now.date().isoformat(), score, int(cleared)),
+                "INSERT INTO word_attempts (word, created_at, day, score, cleared, heard)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
+                (word, now.isoformat(timespec="seconds"), now.date().isoformat(), score,
+                 int(cleared), heard),
             )
 
     def daily_scores(self, since):

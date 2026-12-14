@@ -271,3 +271,48 @@ def test_multipart_body():
     assert body.startswith(f"--{boundary}".encode()) and body.endswith(f"--{boundary}--\r\n".encode())
     assert b'name="model"\r\n\r\nm\r\n' in body and b"\x00\x01" in body
     assert technical_terms("Use DeepFM, then MMoE and GPT-4, not models or I'd.") == ["DeepFM", "MMoE", "GPT-4"]
+
+
+def test_no_prompt_without_terms_and_echo_dropped(client, monkeypatch):
+    import io
+    import app as app_module
+    from stt import prompt_for
+    assert prompt_for("I ran an ablation study.") == ""
+    assert prompt_for("We replaced DeepFM with MMoE.") == "DeepFM, MMoE"
+    replies = {}
+
+    def fake(blob, mime, filename, key, model, prompt):
+        replies["prompt"] = prompt
+        return replies["say"]
+
+    monkeypatch.setattr(app_module.Config, "OPENAI_API_KEY", "sk-test")
+    monkeypatch.setattr(app_module.transcriber, "call", fake)
+
+    def post(ref):
+        return client.post("/api/transcribe", data={
+            "reference": ref, "audio": (io.BytesIO(b"abc"), "a.webm", "audio/webm")},
+            content_type="multipart/form-data").get_json()["text"]
+
+    replies["say"] = "Ablation."
+    assert post("ablation") == "Ablation." and replies["prompt"] == ""
+    replies["say"] = "DeepFM, MMoE."                   # the model copied the hint back
+    assert post("We replaced DeepFM with MMoE.") == ""
+
+
+def test_heard_text_and_word_recording_kept(client):
+    import io
+    import sqlite3
+    import app as app_module
+    item = client.get("/api/items").get_json()["items"][0]
+    client.post("/api/attempts", json={"item_id": item["id"], "engine": "openai", "score": 50,
+                                       "heard": "let me clarify the"})
+    client.post("/api/word-attempts", json={"word": "ran", "score": 0, "heard": "Ren."})
+    db = sqlite3.connect(app_module.Config.DATABASE)
+    assert db.execute("SELECT heard FROM attempts").fetchone()[0] == "let me clarify the"
+    assert db.execute("SELECT heard FROM word_attempts").fetchone()[0] == "Ren."
+    r = client.post("/api/recordings", data={"word": "ran", "score": "0",
+                    "audio": (io.BytesIO(b"w1"), "a.webm", "audio/webm")}, content_type="multipart/form-data")
+    assert r.get_json()["saved"] == ["latest"]
+    assert client.get("/api/recordings/word-ran/latest").data == b"w1"
+    assert client.post("/api/recordings", data={"word": "../x", "audio": (io.BytesIO(b"x"), "a.webm", "audio/webm")},
+                       content_type="multipart/form-data").status_code == 400
