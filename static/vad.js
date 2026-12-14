@@ -13,9 +13,11 @@
    - The first 250 ms are ignored, which covers the start beep.
    - Speech must add up to 300 ms before it counts, so a click or a cough
      does not start the silence timer.
-   - A pause that begins before most of the expected speaking time has
-     passed has to be much longer before the recording stops: a pause in the middle of a
-     sentence is usually thinking, not the end. */
+   - A pause in the middle of a sentence is usually thinking, not the end,
+     so it has to be much longer before the recording stops. Whether the
+     sentence is finished is judged by what speech recognition heard
+     (setReachedEnd), and only when that is not known, by time: a pause that
+     begins before 70 % of the expected speaking time counts as mid-sentence. */
 function createVad(opts = {}) {
   const o = {
     silenceMs: 2000,     // pause that ends a recording once the sentence is mostly said
@@ -29,6 +31,7 @@ function createVad(opts = {}) {
   let t0 = null, last = null;
   let floor = 0.006, smooth = 0;
   let voicedMs = 0, spoke = false, lastVoice = 0;
+  let reachedEnd = false;   // speech recognition heard the end of the sentence
 
   function threshold() {
     return Math.min(0.06, Math.max(0.01, floor * 3));
@@ -55,8 +58,9 @@ function createVad(opts = {}) {
       voicedMs = Math.max(0, voicedMs - dt);
     }
 
-    // judged by when the pause began, not by how long the recording has run
-    const early = lastVoice - t0 < 0.7 * o.expectedMs;
+    // the end was heard: the user's own setting applies, however fast they spoke;
+    // otherwise judged by when the pause began, not by how long the recording has run
+    const early = !reachedEnd && lastVoice - t0 < 0.7 * o.expectedMs;
     const wait = early ? Math.max(o.silenceMs, o.earlySilenceMs) : o.silenceMs;
     const quietFor = now - lastVoice;
     let action = null;
@@ -74,13 +78,19 @@ function createVad(opts = {}) {
     };
   }
 
-  return { step, options: o };
+  return {
+    step,
+    options: o,
+    setReachedEnd(v) { reachedEnd = !!v; },
+  };
 }
 
-/* Rough time to say a sentence: a careful learner's pace, about 100 words a minute. */
-function expectedSpeakingMs(text) {
+/* Rough time to say a sentence. With the length of the model reading (ms),
+   a little slower than it; without, about 130 words a minute. */
+function expectedSpeakingMs(text, modelMs) {
+  if (modelMs > 0) return 600 + modelMs * 1.15;
   const words = (text.match(/[A-Za-z0-9]+(?:['’\-][A-Za-z0-9]+)*/g) || []).length;
-  return 800 + words * 600;
+  return 600 + words * 450;
 }
 
 if (typeof module !== "undefined") module.exports = { createVad, expectedSpeakingMs };

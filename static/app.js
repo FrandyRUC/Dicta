@@ -32,6 +32,7 @@ const state = {
   idleReason: null,   // why the automatic loop is waiting for the user
   visitTries: 0,      // recordings scored on this visit to the card
   zhOpen: false,
+  modelMs: new Map(), // sentence → how long the model reading took (ms)
   translation: false, // server can translate example sentences
   zh: new Map(),      // item id → Chinese of the example sentence
   zhLoading: new Map(),
@@ -227,6 +228,9 @@ function togglePlay() {
 }
 
 function finished(token) {
+  if (token.kind === "sentence" && token.startedAt && !token.wasPaused && !state.slow) {
+    state.modelMs.set(token.text, performance.now() - token.startedAt);
+  }
   if (state.playing === token) { state.playing = null; state.audio = null; updatePlayButton(); }
   if (token.resolve) token.resolve(true);
 }
@@ -238,6 +242,8 @@ function speakBrowser(text, rate, token) {
   if (state.voice) u.voice = state.voice;
   u.lang = "en-US";
   u.rate = rate;
+  u.onstart = () => { token.startedAt = performance.now(); };
+  u.onpause = () => { token.wasPaused = true; };
   u.onend = () => finished(token);
   u.onerror = () => finished(token);
   speechSynthesis.speak(u);
@@ -254,6 +260,8 @@ function speak(text, kind = "sentence") {
   if (state.tts) {
     const a = new Audio(ttsUrl(text));
     a.addEventListener("ended", () => finished(token));
+    a.addEventListener("playing", () => { if (!token.startedAt) token.startedAt = performance.now(); });
+    a.addEventListener("pause", () => { if (!a.ended) token.wasPaused = true; });
     a.addEventListener("play", updatePlayButton);
     a.addEventListener("pause", updatePlayButton);
     a.preservesPitch = true;
@@ -827,10 +835,16 @@ async function startRecording() {
       const r = new SR();
       r.lang = "en-US";
       r.continuous = true;
-      r.interimResults = false;
+      r.interimResults = true;
+      rec.interim = "";
       r.onresult = (e) => {
-        for (let i = e.resultIndex; i < e.results.length; i++)
+        let interim = "";
+        for (let i = e.resultIndex; i < e.results.length; i++) {
           if (e.results[i].isFinal) rec.heard.push(e.results[i][0].transcript);
+          else interim += e.results[i][0].transcript + " ";
+        }
+        rec.interim = interim;
+        if (rec.vad) rec.vad.setReachedEnd(reachedEnd(rec.item.example, heardText(rec)));
       };
       // Chrome ends recognition on its own after a pause; restart it while
       // still recording so words after the pause are heard too.
@@ -863,7 +877,7 @@ function watchLevel(rec) {
   const buf = new Float32Array(an.fftSize);
   const vad = createVad({
     silenceMs: state.pauseMs,
-    expectedMs: expectedSpeakingMs(rec.item.example),
+    expectedMs: expectedSpeakingMs(rec.item.example, state.modelMs.get(rec.item.example)),
   });
   rec.vad = vad;
   $("level").hidden = false;
@@ -1005,21 +1019,21 @@ async function afterScore(rec, result, blob) {
     renderCombo();
   }
 
-  let pause = passed ? 1500 : 1300;
+  let pause = passed ? 900 : 1000;
   const up = saved && saved.item.stage > saved.stage_before;
   if (up) {
     const big = saved.item.stage >= 2;
     if (s) s.stageUps.push({ id: item.id, stage: saved.item.stage });
     fx.stageUp();
     celebrate(`升级 ${stageLabel(saved.item.stage)}`, big);
-    pause = big ? 2400 : 1800;
+    pause = big ? 2200 : 1400;
   } else if (passed) {
     if (s && s.combo >= 2) { fx.combo(s.combo); celebrate(`一次过 ×${s.combo}`); }
     else fx.pass();
   }
   if (saved && saved.achievements.length) {
     for (const a of saved.achievements) { if (s) s.badges.push(a); setTimeout(() => popBadge(a), 600); }
-    pause += 800;
+    pause += 500;
   }
 
   if (rec.gen !== state.autoGen && state.auto) {
@@ -1036,11 +1050,11 @@ async function afterScore(rec, result, blob) {
     autoLater(() => go(1), pause);
   } else if (state.visitTries < 2) {
     setAutoState("再听一遍，再读一次", "again");
-    autoLater(autoRun, pause + 400);
+    autoLater(autoRun, pause + 300);
   } else {
     requeue(item.id);
     setAutoState("先放过，过几句再回来练", "again");
-    autoLater(() => go(1), pause + 600);
+    autoLater(() => go(1), pause + 400);
   }
 }
 
@@ -1067,14 +1081,30 @@ function uploadRecording(itemId, blob, score) {
 
 /* ---------- scoring: browser (rough) ---------- */
 
+/* Everything recognition has heard so far: finished phrases plus the one in progress. */
+function heardText(rec) {
+  return [...rec.heard, rec.interim || ""].join(" ");
+}
+
+/* Has the speaker got to the end of the sentence? Most words heard, including
+   one of the last two. */
+function reachedEnd(sentence, heard) {
+  const target = units(sentence);
+  const got = units(heard);
+  if (!target.length || !got.length) return false;
+  const m = lcsMatch(target, got);
+  const n = target.length;
+  return m.size >= 0.6 * n && (m.has(n - 1) || m.has(n - 2));
+}
+
 async function assessBrowser(rec) {
   if (!rec.recognition) {
     showError("这个浏览器不支持语音识别，没法打分。请用 Chrome 或 Safari，或者配置 Azure。");
     return null;
   }
-  await Promise.race([rec.recogDone, sleep(4000)]);
+  await Promise.race([rec.recogDone, sleep(1500)]);
   const target = units(rec.item.example);
-  const heard = units(rec.heard.join(" "));
+  const heard = units(heardText(rec));
   if (!heard.length) {
     return { engine: "browser", score: 0, problems: new Set(), problemWords: [], noSpeech: true, message: "没听到声音，再试一次。这次不记成绩。" };
   }
