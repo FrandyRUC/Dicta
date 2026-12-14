@@ -114,3 +114,55 @@ def test_recordings_keep_first_and_latest(client):
 
     summary = client.get("/api/summary").get_json()
     assert summary["best"]["gain"] == 52 and summary["best"]["item"]["id"] == item_id
+
+
+def test_sentence_translation_made_once(client, monkeypatch):
+    import app as app_module
+    calls = []
+
+    def fake(text, key, model):
+        calls.append((text, model))
+        return "先说清楚需求，再讨论架构。"
+
+    item = client.get("/api/items").get_json()["items"][0]
+    # no key: the page is told there is no translation
+    monkeypatch.setattr(app_module.Config, "OPENAI_API_KEY", "")
+    assert client.get("/api/items").get_json()["translation"] is False
+    assert client.get(f"/api/translation/{item['id']}").status_code == 404
+
+    monkeypatch.setattr(app_module.Config, "OPENAI_API_KEY", "sk-test")
+    monkeypatch.setattr(app_module.translator, "call", fake)
+    for _ in range(3):
+        r = client.get(f"/api/translation/{item['id']}")
+        assert r.status_code == 200 and r.get_json()["zh"] == "先说清楚需求，再讨论架构。"
+    assert calls == [(item["example"], app_module.Config.OPENAI_TEXT_MODEL)]
+    assert client.get("/api/translation/nope").status_code == 404
+
+    # a saved translation keeps working after the key is removed
+    monkeypatch.setattr(app_module.Config, "OPENAI_API_KEY", "")
+    assert client.get(f"/api/translation/{item['id']}").get_json()["zh"]
+
+
+def test_translation_failure_is_reported(client, monkeypatch):
+    import app as app_module
+    from translate import TranslationError
+
+    def broken(text, key, model):
+        raise TranslationError("HTTP 500")
+
+    monkeypatch.setattr(app_module.Config, "OPENAI_API_KEY", "sk-test")
+    monkeypatch.setattr(app_module.translator, "call", broken)
+    item = client.get("/api/items").get_json()["items"][0]
+    r = client.get(f"/api/translation/{item['id']}")
+    assert r.status_code == 502
+    assert app_module.store.translation(item["example"]) is None
+
+
+def test_reads_responses_api_reply():
+    from translate import _output_text
+    body = {"output": [
+        {"type": "reasoning", "summary": []},
+        {"type": "message", "content": [{"type": "output_text", "text": "  先说清楚需求。 "}]},
+    ]}
+    assert _output_text(body) == "先说清楚需求。"
+    assert _output_text({"output_text": "好"}) == "好"

@@ -82,7 +82,12 @@ select { font: inherit; padding: 6px 10px; border-radius: 8px; border: 1px solid
 .zh-toggle { border: 1px dashed var(--line); background: none; border-radius: 999px; padding: 3px 12px; font-size: 13px; color: var(--muted); cursor: pointer; }
 .zh-toggle:hover, .zh-toggle.on { border-style: solid; border-color: var(--accent); color: var(--accent); }
 .zh-toggle kbd { font: inherit; font-size: 11px; opacity: .7; margin-left: 2px; }
-.zh-body { margin-top: 6px; }
+.zh-body { margin-top: 8px; padding: 10px 14px; background: #faf9f5; border-radius: 10px; }
+.zh-sentence { font-size: 18px; line-height: 1.6; color: var(--ink); }
+.zh-sentence.muted { font-size: 14px; color: var(--muted); }
+.zh-expr { margin-top: 8px; font-size: 14px; color: var(--muted); }
+.zh-label { display: inline-block; font-size: 12px; border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; margin-right: 8px; }
+.zh-body .note { margin-top: 4px; }
 
 .controls { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin: 22px 0; }
 .btn {

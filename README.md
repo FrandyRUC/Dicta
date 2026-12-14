@@ -12,7 +12,7 @@ sentences you can now say smoothly.
 - **One button a day**: "开始今天的练习" builds today's round: sentences due for review, up to 8 new ones (top 25 first, then high priority, then the rest; never back to the start), then ones not yet passed. A round ends on a summary page instead of looping
 - **Hands-free loop**: the model reading plays, recording starts by itself, stops after a one-second pause, is scored, and a pass moves on; a miss gets one more listen-and-try, then comes back a few sentences later
 - **Stages instead of statuses**: ☆ new → ★ read once (passed one day) → ★★ said smoothly (passed again on a later day). Every card says what the next step is. Reviews come back after 1, 3, 7, 14, then 30 days
-- **Translation folded away**: the Chinese meaning shows only when you press T
+- **Sentence translation, folded away**: press T to see the Chinese of the example sentence (made by OpenAI the first time, then kept), with the expression's meaning and notes underneath
 - **Light the map**: every sentence is a tile that turns from grey to gold as it moves up the stages
 - **Small rewards**: sound and animation on a pass, a first-try combo counter, a bigger celebration on each stage up, a daily streak (one missed day in seven is forgiven), achievements, and a summary that replays your first and latest recording of the sentence you improved most
 - **Expression bank from Markdown**: reads your own notes (see `content/sample.md` for the format) and picks up edits when the file changes
@@ -54,9 +54,10 @@ AZURE_SPEECH_REGION=westus2
 | `SECRET_KEY` | `dev-dicta` | Session signing key; set it when a password is used |
 | `AZURE_SPEECH_KEY` / `AZURE_SPEECH_REGION` | empty | Azure Speech resource: pronunciation scoring and neural voices |
 | `AZURE_TTS_VOICE` | `en-US-AvaMultilingualNeural` | Azure voice for the model reading |
-| `OPENAI_API_KEY` | empty | OpenAI text-to-speech, used when Azure is not set |
+| `OPENAI_API_KEY` | empty | OpenAI text-to-speech (used when Azure is not set) and sentence translation |
 | `OPENAI_TTS_MODEL` / `OPENAI_TTS_VOICE` | `gpt-4o-mini-tts` / `alloy` | OpenAI model and voice |
 | `OPENAI_TTS_WORD_MODEL` | `tts-1-hd` | Model for single words, which it says more cleanly in isolation |
+| `OPENAI_TEXT_MODEL` | `gpt-6-luna` | Translates each example sentence into Chinese, once (Responses API) |
 | `TTS_PROVIDER` | `auto` | `auto`, `azure`, `openai` or `browser` |
 | `AUDIO_DIR` | `data/audio` | Cache of generated readings |
 | `PASS_SCORE` | `85` | A recording at or above this passes (`MASTERY_SCORE` still works) |

@@ -28,6 +28,12 @@ CREATE TABLE IF NOT EXISTS achievements (
     unlocked_at TEXT NOT NULL,
     detail TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS translations (
+    text TEXT PRIMARY KEY,
+    zh TEXT NOT NULL,
+    model TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS recordings (
     item_id TEXT NOT NULL,
     kind TEXT NOT NULL,          -- first | latest
@@ -170,6 +176,20 @@ class Store:
                 [(k, now) for k in new],
             )
         return new
+
+    # ---------- translations ----------
+
+    def translation(self, text):
+        with self._conn() as conn:
+            row = conn.execute("SELECT zh FROM translations WHERE text = ?", (text,)).fetchone()
+        return row[0] if row else None
+
+    def save_translation(self, text, zh, model):
+        with self._conn() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO translations (text, zh, model, created_at) VALUES (?, ?, ?, ?)",
+                (text, zh, model, self.now().isoformat(timespec="seconds")),
+            )
 
     # ---------- recordings ----------
 

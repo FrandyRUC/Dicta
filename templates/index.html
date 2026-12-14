@@ -60,9 +60,10 @@
         </h1>
         <div class="stress" id="stress"></div>
         <div class="zh">
-          <button class="zh-toggle" id="btn-zh" title="显示 / 收起中文（T）">中文 <kbd>T</kbd></button>
+          <button class="zh-toggle" id="btn-zh" title="显示 / 收起句子的中文（T）">句子中文 <kbd>T</kbd></button>
           <div class="zh-body" id="zh-body" hidden>
-            <div class="meaning" id="meaning"></div>
+            <div class="zh-sentence" id="zh-sentence"></div>
+            <div class="zh-expr"><span class="zh-label">表达</span><span id="meaning"></span></div>
             <div class="note" id="note"></div>
           </div>
         </div>
@@ -105,7 +106,7 @@
           </select> 结束</label>
         <label id="voice-wrap" hidden>声音 <select id="voice"></select></label>
       </div>
-      <p class="keys">空格 播放/暂停 · R 录音/停止 · P 回放我的 · T 中文 · E 读表达 · S 慢速 · A 自动 · 回车 继续 · ← → 切换 · Esc 停止</p>
+      <p class="keys">空格 播放/暂停 · R 录音/停止 · P 回放我的 · T 句子中文 · E 读表达 · S 慢速 · A 自动 · 回车 继续 · ← → 切换 · Esc 停止</p>
     </section>
 
     <!-- Summary -->

@@ -46,6 +46,8 @@ class Config:
     # Single words: the classic model says isolated words cleanly; the newer
     # model can blur a one-word input. Set to the same as OPENAI_TTS_MODEL to disable.
     OPENAI_TTS_WORD_MODEL = os.environ.get("OPENAI_TTS_WORD_MODEL", "tts-1-hd")
+    # Chinese translation of each example sentence (made once, then kept in the database).
+    OPENAI_TEXT_MODEL = os.environ.get("OPENAI_TEXT_MODEL", "gpt-6-luna")
     # auto | azure | openai | browser
     TTS_PROVIDER = os.environ.get("TTS_PROVIDER", "auto")
     # A recording at or above this score passes. Passing on one day = stage 1
