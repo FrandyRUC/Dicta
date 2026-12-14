@@ -7,7 +7,7 @@ const state = {
   byId: new Map(),
   sections: [],
   engine: "browser",
-  passScore: 85,
+  passScore: 80,
   stages: {},
   today: null,        // last /api/today answer
   session: null,      // {mode, queue:[{id, kind}], pos, ...} see startSession()
@@ -741,7 +741,7 @@ function renderReps(item) {
   const s = state.session;
   const passed = s && s.passed.has(item.id);
   $("reps").innerHTML = (passed ? `<span class="passed">过 ✓</span>` : `说对一次就过 · 最多 ${WORD_TRIES} 次`) +
-    (isTechnical(item.word) ? `<small class="tech-note">这类术语浏览器拼不出来，听到你说了就算对；读得准不准请对照标准音自己听</small>` : "");
+    (isTechnical(item.word) && state.stt !== "openai" ? `<small class="tech-note">这类术语浏览器拼不出来，听到你说了就算对；读得准不准请对照标准音自己听</small>` : "");
 }
 
 function renderZh() {
@@ -1026,6 +1026,11 @@ async function stopRecording() {
   if (rec.ctx) rec.ctx.close().catch(() => {});
   const blob = new Blob(rec.chunks, { type: rec.recorder.mimeType || "audio/webm" });
   setMine(blob);
+  // send the recording off for the text that is scored, while the browser's
+  // own recogniser finishes in parallel as a fallback
+  if (state.stt === "openai" && state.engine === "browser" && !rec.noSpeech && blob.size) {
+    rec.sttPromise = transcribe(blob, rec.item.example);
+  }
 
   if (rec.noSpeech) {
     if (rec.recognition) rec.recognition.abort?.();
@@ -1268,32 +1273,63 @@ function heardText(rec) {
   return [...rec.heard, rec.interim || ""].join(" ");
 }
 
-async function assessBrowser(rec) {
-  if (!rec.recognition) {
-    showError("这个浏览器不支持语音识别，没法打分。请用 Chrome 或 Safari，或者配置 Azure。");
+/* Text of a recording from OpenAI; null when that did not work. */
+async function transcribe(blob, reference) {
+  const fd = new FormData();
+  const type = (blob.type || "audio/webm").split(";")[0];
+  const ext = { "audio/mp4": "m4a", "audio/ogg": "ogg" }[type] || "webm";
+  fd.append("audio", new File([blob], `rec.${ext}`, { type }));
+  fd.append("reference", reference);
+  try {
+    const res = await fetch("/api/transcribe", { method: "POST", body: fd });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.status);
+    return (await res.json()).text;
+  } catch (e) {
+    console.warn("transcription failed, using the browser's recogniser", e);
     return null;
   }
-  await Promise.race([rec.recogDone, sleep(1500)]);
-  // A single short word often gets no result until a second or two after
-  // stopping; keep waiting a little longer when nothing has come yet.
-  if (!heardText(rec).trim()) await Promise.race([rec.recogDone, sleep(3000)]);
-  const m = matchSentence(rec.item.example, heardText(rec));
+}
+
+async function assessBrowser(rec) {
+  // OpenAI first (much better with single words and model names); the
+  // browser's recogniser when that is not set up or fails
+  let text = null, engine = "browser";
+  if (rec.sttPromise) {
+    text = await Promise.race([rec.sttPromise, sleep(10000).then(() => null)]);
+    if (text !== null) engine = "openai";
+  }
+  if (!text || !text.trim()) {
+    if (!rec.recognition && text === null) {
+      showError("这个浏览器不支持语音识别，没法打分。请用 Chrome 或 Safari，或者配置 OpenAI / Azure。");
+      return null;
+    }
+    if (rec.recognition) {
+      await Promise.race([rec.recogDone, sleep(1500)]);
+      // A single short word often gets no result until a second or two after
+      // stopping; keep waiting a little longer when nothing has come yet.
+      if (!heardText(rec).trim()) await Promise.race([rec.recogDone, sleep(3000)]);
+      if (heardText(rec).trim()) { text = heardText(rec); engine = "browser"; }
+    }
+  }
+  const m = matchSentence(rec.item.example, text || "");
   if (!m.heard.length) {
     const spoke = rec.vad && rec.vadSpoke;
     return {
-      engine: "browser", score: 0, problems: new Set(), problemWords: [], noSpeech: true,
+      engine, score: 0, problems: new Set(), problemWords: [], noSpeech: true,
       message: spoke
-        ? "录到了声音，但浏览器没识别出文字（单个短词时常这样）。这次不记成绩，再说一次，可以稍微慢一点、清楚一点。"
+        ? "录到了声音，但没识别出文字。这次不记成绩，再说一次，可以稍微慢一点、清楚一点。"
         : "没听到声音，再试一次。这次不记成绩。",
     };
   }
   const score = Math.round((m.said.size / m.n) * 100);
   const problemUnits = new Set([...Array(m.n).keys()].filter((i) => !m.said.has(i)));
   return {
-    engine: "browser",
+    engine,
     score,
     ...mapUnitProblems(rec.item.example, problemUnits),
-    message: "简易评分：只判断每个词有没有被听懂，还不评语调（v0.3 加上）。",
+    message: engine === "openai"
+      ? "看每个词有没有说到，语调和音素细节在 v0.3 加入。红色的词点一下可以单独听。"
+      : "简易评分（浏览器识别）：只判断每个词有没有被听懂，还不评语调。",
   };
 }
 
@@ -1755,6 +1791,7 @@ async function init() {
     state.tts = data.tts;
     state.ttsVersion = data.tts_version;
     state.translation = !!data.translation;
+    state.stt = data.stt || "browser";
   } catch (e) {
     toast("题库加载失败：" + e.message, 5000);
     return;
@@ -1765,8 +1802,10 @@ async function init() {
     eng.textContent = "Azure 评分";
     eng.title = "发音评分来自 Azure 发音评估";
   } else {
-    eng.textContent = "简易评分";
-    eng.title = "没有配置 Azure：用浏览器语音识别判断每个词有没有被听懂，还不评语调";
+    eng.textContent = state.stt === "openai" ? "OpenAI 识别评分" : "简易评分";
+    eng.title = state.stt === "openai"
+      ? "录音交给 OpenAI 识别成文字，再看每个词有没有说到；识别不了时退回浏览器识别"
+      : "没有配置 OpenAI 或 Azure：用浏览器语音识别判断每个词有没有被听懂，还不评语调";
   }
   const voiceNames = { azure: "Azure 自然语音", openai: "OpenAI 自然语音" };
   eng.textContent += state.tts ? ` · ${voiceNames[state.tts]}` : " · 浏览器语音";

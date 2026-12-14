@@ -232,3 +232,42 @@ def test_arpabet_to_ipa():
     }
     for word, ipa in expect.items():
         assert arpabet_to_ipa(d.phones(word)) == ipa, word
+
+
+def test_transcribe_passes_terms_not_the_sentence(client, monkeypatch):
+    import io
+    import app as app_module
+    seen = {}
+
+    def fake(blob, mime, filename, key, model, prompt):
+        seen.update(blob=blob, mime=mime, model=model, prompt=prompt)
+        return "we replaced deep fm with mmoe"
+
+    def post(audio=b"abc", ref="We replaced DeepFM with MMoE to model clicks."):
+        return client.post("/api/transcribe", data={
+            "reference": ref, "audio": (io.BytesIO(audio), "a.webm", "audio/webm")},
+            content_type="multipart/form-data")
+
+    monkeypatch.setattr(app_module.Config, "OPENAI_API_KEY", "")
+    assert client.get("/api/items").get_json()["stt"] == "browser"
+    assert post().status_code == 404
+    monkeypatch.setattr(app_module.Config, "OPENAI_API_KEY", "sk-test")
+    monkeypatch.setattr(app_module.transcriber, "call", fake)
+    assert client.get("/api/items").get_json()["stt"] == "openai"
+    r = post()
+    assert r.status_code == 200 and r.get_json()["text"] == "we replaced deep fm with mmoe"
+    assert "DeepFM, MMoE" in seen["prompt"] and "clicks" not in seen["prompt"]
+    assert seen["mime"] == "audio/webm" and seen["model"] == app_module.Config.OPENAI_STT_MODEL
+    assert post(audio=b"").status_code == 400
+    # a score from this engine is accepted
+    item = client.get("/api/items").get_json()["items"][0]
+    assert client.post("/api/attempts", json={"item_id": item["id"], "engine": "openai", "score": 90}).status_code == 200
+
+
+def test_multipart_body():
+    from stt import _multipart, technical_terms
+    body, ctype = _multipart({"model": "m"}, "file", "rec.webm", "audio/webm", b"\x00\x01")
+    boundary = ctype.split("boundary=")[1]
+    assert body.startswith(f"--{boundary}".encode()) and body.endswith(f"--{boundary}--\r\n".encode())
+    assert b'name="model"\r\n\r\nm\r\n' in body and b"\x00\x01" in body
+    assert technical_terms("Use DeepFM, then MMoE and GPT-4, not models or I'd.") == ["DeepFM", "MMoE", "GPT-4"]
