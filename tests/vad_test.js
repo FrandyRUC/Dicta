@@ -22,9 +22,10 @@ function trace(segments, noise = 0.003) {
   return out;
 }
 
-function run(levels, opts) {
+function run(levels, opts, reachAt = null) {
   const vad = createVad(opts);
   for (let i = 0; i < levels.length; i++) {
+    if (reachAt !== null && i * DT >= reachAt) vad.setReachedEnd(true);
     const r = vad.step(levels[i], i * DT);
     if (r.action) return { action: r.action, at: i * DT };
   }
@@ -76,9 +77,28 @@ check("a single cough does not count as speaking", () => {
   assert.strictEqual(r.action, "nospeech");
 });
 
-check("expected time grows with sentence length", () => {
+check("fast speaker: once the end is heard, the user's 1.5 s applies", () => {
+  // the whole sentence in 2.5 s, well inside the time estimate
+  const levels = trace([[300, "quiet"], [2500, "speech", 0.08], [6000, "quiet"]]);
+  const slow = run(levels, { expectedMs, silenceMs: 1500 });
+  assert.ok(slow.at > 2800 + 3900, `without recognition it waits 4 s, stopped at ${slow.at}`);
+  const fast = run(levels, { expectedMs, silenceMs: 1500 }, 3000);  // recognition catches up 0.2 s later
+  assert.ok(fast.at > 2800 + 1400 && fast.at < 2800 + 1800, `stopped at ${fast.at}`);
+});
+
+check("every sentence ends the same time after the last word once heard", () => {
+  const ends = [2500, 4000, 6000].map((len) => {
+    const r = run(trace([[300, "quiet"], [len, "speech", 0.08], [6000, "quiet"]]),
+      { expectedMs, silenceMs: 1500 }, 300 + len + 200);
+    return r.at - (300 + len);
+  });
+  assert.ok(Math.max(...ends) - Math.min(...ends) < 150, `waits ${ends.join(", ")}`);
+});
+
+check("expected time follows the model reading when known", () => {
   assert.ok(expectedSpeakingMs("one two three") < expectedSpeakingMs(sentence));
-  assert.strictEqual(expectedSpeakingMs(sentence), 800 + 9 * 600);
+  assert.strictEqual(expectedSpeakingMs(sentence), 600 + 9 * 450);
+  assert.ok(Math.abs(expectedSpeakingMs(sentence, 3000) - (600 + 3450)) < 1e-6);
 });
 
 let failed = 0;
