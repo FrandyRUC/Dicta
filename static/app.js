@@ -536,7 +536,7 @@ function startDrill(fromWord) {
   // from the clicked word to the end, then the ones before it
   const queue = [...words.slice(at), ...words.slice(0, at)].map((w) => ({ id: "w:" + w, word: w, kind: "drill" }));
   if (!queue.length) return;
-  startSession({ mode: "drill", queue, pos: 0, reps: new Map() });
+  startSession({ mode: "drill", queue, pos: 0 });
 }
 
 /* IPA of a word, fetched once. */
@@ -726,7 +726,6 @@ function renderWordCard(item) {
   const ipaEl = $("drill-ipa");
   ipaEl.textContent = "";
   loadIpa(item.word).then((ipa) => { if (current() === item) ipaEl.textContent = ipa || ""; });
-  if (s.reps) s.reps.set(norm(item.word), 0);
   renderReps(item);
   const re = new RegExp(`(^|[^A-Za-z0-9'’-])(${item.word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})(?=[^A-Za-z0-9'’-]|$)`, "gi");
   $("contexts").innerHTML = item.contexts.length
@@ -740,9 +739,8 @@ function renderWordCard(item) {
 
 function renderReps(item) {
   const s = state.session;
-  const n = (s && s.reps && s.reps.get(norm(item.word))) || 0;
-  $("reps").innerHTML = `连续说对 2 次过关 <span class="dots">${[0, 1].map((i) =>
-    `<i class="${i < n ? "on" : ""}"></i>`).join("")}</span>` +
+  const passed = s && s.passed.has(item.id);
+  $("reps").innerHTML = (passed ? `<span class="passed">过 ✓</span>` : `说对一次就过 · 最多 ${WORD_TRIES} 次`) +
     (isTechnical(item.word) ? `<small class="tech-note">这类术语浏览器拼不出来，听到你说了就算对；读得准不准请对照标准音自己听</small>` : "");
 }
 
@@ -1176,7 +1174,7 @@ async function afterScore(rec, result, blob) {
   }
 }
 
-const WORD_TRIES = 3;       // tries at a word before moving on to the next
+const WORD_TRIES = 2;       // tries at a word before moving on to the next
 const SENTENCE_TRIES = 2;   // tries at a sentence before moving on
 
 /* Recorded but not recognised: a try that did not pass, not saved. */
@@ -1185,7 +1183,6 @@ function unrecognised(rec) {
   const s = state.session;
   state.visitTries++;
   state.lastPassed = false;
-  if (item.isWord && s && s.reps) { s.reps.set(norm(item.word), 0); if (current() === item) renderReps(item); }
   if (s && !item.isWord) { s.combo = 0; renderCombo(); }
   const max = item.isWord ? WORD_TRIES : SENTENCE_TRIES;
   if (rec.gen !== state.autoGen || !state.auto) {
@@ -1195,6 +1192,8 @@ function unrecognised(rec) {
   if (state.visitTries < max) {
     setAutoState(`浏览器没识别出来，再来一次（第 ${state.visitTries + 1}/${max} 次）`, "again");
     autoLater(autoRun, 1200);
+  } else if (item.isWord) {
+    wordMovesOn();
   } else {
     const later = s && !s.requeued.has(item.id);
     requeue(item.id);
@@ -1208,39 +1207,36 @@ async function afterWordScore(rec, result) {
   const s = state.session;
   const word = norm(rec.item.word);
   const passed = result.score >= state.passScore;
-  state.lastPassed = false;
+  state.lastPassed = passed;
   state.visitTries++;
-  const reps = passed ? (s.reps.get(word) || 0) + 1 : 0;
-  s.reps.set(word, reps);
-  const cleared = reps >= 2;
   s.done.add(rec.item.id);
   api("/api/word-attempts", {
     method: "POST",
-    body: JSON.stringify({ word, score: result.score, cleared }),
+    body: JSON.stringify({ word, score: result.score, cleared: passed }),
   }).catch((e) => toast("没保存上：" + e.message));
+  if (passed) { s.passed.add(rec.item.id); fx.pass(); celebrate("过 ✓"); }
   if (current() === rec.item) renderReps(rec.item);
-  if (cleared) { s.passed.add(rec.item.id); state.lastPassed = true; fx.stageUp(); celebrate("过关 ✓"); }
-  else if (passed) fx.pass();
 
   if (rec.gen !== state.autoGen || !state.auto) {
-    setAutoState(cleared ? "过关 ✓ 按 → 下一个" : passed ? "说对了，再说一次就过关（空格听，R 录音）" : "再听一遍、再说一次（空格听，R 录音）");
+    setAutoState(passed ? "过 ✓ 按 → 下一个" : "再听一遍、再说一次（空格听，R 录音），或按 → 下一个");
     return;
   }
-  if (cleared) {
-    setAutoState("过关 ✓ 下一个词", "pass");
-    autoLater(() => go(1), 1100);
-  } else if (passed) {
-    setAutoState("说对了，再来一次就过关", "pass");
-    autoLater(autoRun, 800);
+  if (passed) {
+    setAutoState("过 ✓ 下一个词", "pass");
+    autoLater(() => go(1), 800);
   } else if (state.visitTries < WORD_TRIES) {
     setAutoState(`再听一遍，再说一次（第 ${state.visitTries + 1}/${WORD_TRIES} 次）`, "again");
-    autoLater(autoRun, 1000);
+    autoLater(autoRun, 900);
   } else {
-    const later = !s.requeued.has(rec.item.id);
-    requeue(rec.item.id);
-    setAutoState(later ? `${WORD_TRIES} 次没过，先换下一个，这个词排到最后再练` : `${WORD_TRIES} 次没过，先换下一个`, "again");
-    autoLater(() => go(1), 1200);
+    wordMovesOn();
   }
+}
+
+/* A word not passed in its tries: on to the next one. It stays on the
+   problem list, so it comes up again next time; no retry at the end. */
+function wordMovesOn() {
+  setAutoState("这次先到这里，下次再练这个词", "again");
+  autoLater(() => go(1), 1000);
 }
 
 /* Put a sentence that did not pass at the end of the round, once per session.
