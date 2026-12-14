@@ -3,6 +3,7 @@ from pathlib import Path
 import logging
 import hmac
 import re
+import time
 import urllib.error
 import urllib.request
 
@@ -25,7 +26,7 @@ pronouncer = Pronouncer(Config, store)
 phone_compare = PhoneCompare(pronouncer.dictionary)
 transcriber = Transcriber(Config)
 app.logger.setLevel(logging.INFO)
-speaker = Speaker(Config)
+speaker = Speaker(Config, app.logger)
 
 _content_cache = {"mtime": None, "sections": [], "items": [], "speakable": set()}
 
@@ -437,6 +438,97 @@ def api_tts_forget():
     if removed:
         app.logger.info("dropped cached audio for %r", text)
     return jsonify(removed=removed)
+
+
+# ---------- self-check ----------
+
+def _sample_for_check(items):
+    """A short sentence to read aloud in the check, and a longer word from it."""
+    if not items:
+        return None, None
+    pool = [i["example"] for i in items if 6 <= len(tokens(i["example"])) <= 10] or [items[0]["example"]]
+    sentence = min(pool, key=len)
+    words = [w.lower() for w in tokens(sentence) if w.isalpha()]
+    word = max(words, key=len) if words else None
+    return sentence, word
+
+
+@app.route("/api/selfcheck")
+@login_required
+def api_selfcheck():
+    """What is set up on the server, and what the check should read."""
+    _, items = load_content()
+    c = Config
+    sentence, word = _sample_for_check(items)
+    tts = {"provider": speaker.provider}
+    if speaker.provider == "openai":
+        tts.update(model=c.OPENAI_TTS_MODEL, word_model=c.OPENAI_TTS_WORD_MODEL or c.OPENAI_TTS_MODEL,
+                   voice=c.OPENAI_TTS_VOICE)
+    elif speaker.provider == "azure":
+        tts.update(voice=c.AZURE_TTS_VOICE)
+    return jsonify(
+        tts=tts,
+        stt={"provider": "openai" if transcriber.enabled else None,
+             "model": c.OPENAI_STT_MODEL if transcriber.enabled else None},
+        azure={"enabled": azure_enabled(), "region": c.AZURE_SPEECH_REGION or None},
+        translation=translator.enabled,
+        sample={"sentence": sentence, "word": word},
+    )
+
+
+@app.route("/api/selfcheck/tts", methods=["POST"])
+@login_required
+def api_selfcheck_tts():
+    """Make a clip right now, without the cache, to see the speech service working."""
+    text = ((request.get_json(silent=True) or {}).get("text") or "").strip()
+    load_content()
+    if text not in _content_cache["speakable"] and text.lower() not in _content_cache["speakable"]:
+        return jsonify(error="text is not in the expression bank"), 404
+    started = time.monotonic()
+    try:
+        audio, made_by = speaker.synthesise(text)
+    except TTSError as exc:
+        app.logger.warning("self-check: TTS failed for %r: %s", text, exc)
+        return jsonify(error=str(exc)), 502
+    resp = app.response_class(audio, mimetype="audio/mpeg")
+    resp.headers["X-Made-By"] = made_by
+    resp.headers["X-Took-Ms"] = str(round((time.monotonic() - started) * 1000))
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.route("/api/selfcheck/cache")
+@login_required
+def api_selfcheck_cache():
+    """Single words that already have a clip on disk, for the page to listen through."""
+    load_content()
+    if not speaker.provider:
+        return jsonify(words=[])
+    words = []
+    for w in sorted(t for t in _content_cache["speakable"] if " " not in t):
+        path = speaker.cache_path(w)
+        if path.exists():
+            words.append({"text": w, "bytes": path.stat().st_size})
+    return jsonify(words=words)
+
+
+_CLIENT_EVENTS = {"bad_clip", "tts_fallback", "speech_failed", "selfcheck"}
+
+
+@app.route("/api/client-log", methods=["POST"])
+@login_required
+def api_client_log():
+    """Problems only the page can see (a silent clip, a voice that would not speak), into the server log."""
+    data = request.get_json(silent=True) or {}
+    event = str(data.get("event") or "")
+    if event not in _CLIENT_EVENTS:
+        return jsonify(error="unknown event"), 400
+    agent = request.user_agent.string or ""
+    browser = next((b for b in ("Edg", "Chrome", "Firefox", "Safari") if b in agent), "?")
+    log = app.logger.info if event == "selfcheck" else app.logger.warning
+    log("page %s (%s): %r %s", event, browser,
+        str(data.get("text") or "")[:120], str(data.get("detail") or "")[:300])
+    return jsonify(ok=True)
 
 
 @app.route("/api/translation/<item_id>")

@@ -13,6 +13,7 @@
     <nav class="tabs">
       <button class="tab active" data-view="home">今天</button>
       <button class="tab" data-view="progress">进度</button>
+      <button class="tab" data-view="check" title="哪里不对劲时：把标准音、播放、麦克风、识别、评分逐项测一遍">自检</button>
     </nav>
     <span class="streak-chip" id="streak-chip" title="连续练习天数（每 7 天可以断一天）"></span>
     <span class="engine" id="engine" title=""></span>
@@ -193,6 +194,20 @@
         <div class="words cleared-words" id="cleared-words"></div>
       </details>
     </section>
+
+    <!-- Self-check -->
+    <section id="view-check" class="view" hidden>
+      <h1>自检</h1>
+      <p class="hint">从标准音到打分，每个环节单独测一遍。哪一行是 ✗，问题就在那里。大约半分钟，中间会请你听两段声音、读一句话。结果也会写进服务器日志。</p>
+      <button class="btn start" id="btn-check">开始检查</button>
+      <p class="check-summary" id="check-summary"></p>
+      <div class="check-say" id="check-say" hidden>
+        <p class="check-sentence" id="check-sentence"></p>
+        <div class="level"><i id="check-level-bar"></i></div>
+        <p class="hint"><span id="check-say-hint"></span> <button class="btn small" id="btn-check-done">读完了</button></p>
+      </div>
+      <ol class="checks" id="checks"></ol>
+    </section>
   </main>
 
   <canvas class="confetti" id="confetti"></canvas>
@@ -203,5 +218,6 @@
   <script src="{{ static_url('azure.js') }}" defer></script>
   <script src="{{ static_url('vad.js') }}" defer></script>
   <script src="{{ static_url('app.js') }}" defer></script>
+  <script src="{{ static_url('selfcheck.js') }}" defer></script>
 </body>
 </html>

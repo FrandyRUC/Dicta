@@ -9,6 +9,7 @@ Each distinct (provider, voice, text) is synthesised once and kept as an mp3.
 
 import hashlib
 import json
+import logging
 import threading
 import time
 import urllib.error
@@ -104,10 +105,11 @@ def openai_speech(text, key, model, voice):
 
 
 class Speaker:
-    def __init__(self, config):
+    def __init__(self, config, logger=None):
         self.config = config
         self.provider = self._pick_provider(config)
         self.cache_dir = Path(config.AUDIO_DIR)
+        self.log = logger or logging.getLogger(__name__)
 
     @staticmethod
     def _pick_provider(c):
@@ -151,22 +153,40 @@ class Speaker:
         return self.cache_dir / f"{digest}.mp3"
 
     def _openai(self, text):
+        """(mp3 bytes, the model that made them)."""
         c = self.config
         # a lone word goes in as a complete utterance ("estimate.") on any model
         said = word_input(text) if is_single_word(text) else text
         main = lambda: openai_speech(said, c.OPENAI_API_KEY, c.OPENAI_TTS_MODEL, c.OPENAI_TTS_VOICE)
         word_model = c.OPENAI_TTS_WORD_MODEL
         if not is_single_word(text) or not word_model or word_model == c.OPENAI_TTS_MODEL:
-            return _with_retries(main)
+            return _with_retries(main), c.OPENAI_TTS_MODEL
         try:
             return _with_retries(lambda: openai_speech(
-                word_input(text), c.OPENAI_API_KEY, word_model, c.OPENAI_TTS_VOICE))
+                word_input(text), c.OPENAI_API_KEY, word_model, c.OPENAI_TTS_VOICE)), word_model
         except TTSError as exc:
             # e.g. the voice only exists on the newer model, or the word model
             # has been shut down
             if exc.status in (400, 404):
-                return _with_retries(main)
+                self.log.warning("word model %s refused %r (%s); made it with %s instead",
+                                 word_model, text, exc, c.OPENAI_TTS_MODEL)
+                return _with_retries(main), c.OPENAI_TTS_MODEL
             raise
+
+    def synthesise(self, text):
+        """Fresh audio for `text`, not cached: (mp3 bytes, the model or voice that made it)."""
+        if not self.provider:
+            raise TTSError("no speech provider configured")
+        c = self.config
+        if self.provider == "azure":
+            audio = _with_retries(lambda: azure_speech(
+                text, c.AZURE_SPEECH_KEY, c.AZURE_SPEECH_REGION, c.AZURE_TTS_VOICE))
+            made_by = c.AZURE_TTS_VOICE
+        else:
+            audio, made_by = self._openai(text)
+        if not audio:
+            raise TTSError("empty audio")
+        return audio, made_by
 
     def forget(self, text):
         """Delete the cached audio for `text` so the next request regenerates it."""
@@ -189,14 +209,7 @@ class Speaker:
         with lock:
             if path.exists():
                 return path
-            c = self.config
-            if self.provider == "azure":
-                audio = _with_retries(lambda: azure_speech(
-                    text, c.AZURE_SPEECH_KEY, c.AZURE_SPEECH_REGION, c.AZURE_TTS_VOICE))
-            else:
-                audio = self._openai(text)
-            if not audio:
-                raise TTSError("empty audio")
+            audio, _ = self.synthesise(text)
             path.parent.mkdir(parents=True, exist_ok=True)
             tmp = path.with_suffix(f".{threading.get_ident()}.part")
             tmp.write_bytes(audio)
