@@ -551,11 +551,19 @@ function startList(ids, startId, label) {
 }
 
 /* Drill all problem words one at a time, starting at `fromWord`. */
+const DRILL_SIZE = 10;   // words in one drill round
+
+/* Drill up to 10 due words, starting at `fromWord`; a resting word on its own. */
 function startDrill(fromWord) {
-  const words = state.problemWords || [];
-  const at = Math.max(0, words.indexOf(fromWord));
-  // from the clicked word to the end, then the ones before it
-  const queue = [...words.slice(at), ...words.slice(0, at)].map((w) => ({ id: "w:" + w, word: w, kind: "drill" }));
+  const due = state.dueWords || [];
+  let words;
+  if (fromWord && !due.includes(fromWord)) {
+    words = [fromWord];
+  } else {
+    const at = Math.max(0, due.indexOf(fromWord));
+    words = [...due.slice(at), ...due.slice(0, at)].slice(0, DRILL_SIZE);
+  }
+  const queue = words.map((w) => ({ id: "w:" + w, word: w, kind: "drill" }));
   if (!queue.length) return;
   startSession({ mode: "drill", queue, pos: 0 });
 }
@@ -778,7 +786,7 @@ function toggleZh() {
 
 /* Render `text` as individually speakable words.
    keys: stems to highlight; problems: Set of word indices to mark as mispronounced */
-function renderWords(el, text, keys, problems) {
+function renderWords(el, text, keys, problems, near) {
   el.innerHTML = "";
   const parts = text.split(/([A-Za-z0-9]+(?:['’\-][A-Za-z0-9]+)*)/);
   let wi = 0;
@@ -789,7 +797,8 @@ function renderWords(el, text, keys, problems) {
     span.className = "w";
     span.textContent = part;
     if (keys && keys.has(stem(part))) span.classList.add("key");
-    if (problems && problems.has(wi)) span.classList.add("bad");
+    if (near && near.has(wi)) span.classList.add("near");
+    else if (problems && problems.has(wi)) span.classList.add("bad");
     span.title = "点击或停留单独听";
     span.addEventListener("click", () => {
       cancelHover(); cancelAuto(); speak(part, "word");
@@ -802,8 +811,8 @@ function renderWords(el, text, keys, problems) {
   }
 }
 
-function renderSentence(item, problems) {
-  renderWords($("sentence"), item.example, keyStems(item), problems);
+function renderSentence(item, problems, near) {
+  renderWords($("sentence"), item.example, keyStems(item), problems, near);
 }
 
 /* ---------- hover to hear a word ---------- */
@@ -1298,6 +1307,50 @@ function heardText(rec) {
   return [...rec.heard, rec.interim || ""].join(" ");
 }
 
+/* ---------- by sound: near misses ---------- */
+
+async function comparePairs(pairs) {
+  if (!pairs.length) return [];
+  try {
+    return (await api("/api/compare", { method: "POST", body: JSON.stringify({ pairs }) })).results;
+  } catch { return pairs.map(() => null); }
+}
+
+/* Correct IPA with the sounds to watch marked, as HTML. */
+function ipaHtml(segments) {
+  return "/" + segments.map((s) => s.bad ? `<b class="off">${escapeHtml(s.text)}</b>` : escapeHtml(s.text)).join("") + "/";
+}
+
+/* Words heard as a similar-sounding word: unit index → {w, word, segments, short}. */
+async function nearMisses(sentence, m) {
+  const cands = nearCandidates(sentence, m);
+  const res = await comparePairs(cands.map((c) => [c.word, c.heard]));
+  const out = new Map();
+  cands.forEach((c, k) => { if (res[k] && res[k].near) out.set(c.unit, { ...c, ...res[k] }); });
+  return out;
+}
+
+/* A single word not heard as itself: judge it by how close the sound was. */
+async function judgeWordBySound(rec, m, engine, text) {
+  const word = rec.item.word;
+  const heardWords = [...new Set(tokens(text))].slice(0, 6);
+  const res = (await comparePairs(heardWords.map((h) => [word, h]))).filter(Boolean);
+  const best = res.sort((a, b) => a.distance - b.distance)[0];
+  const base = { engine, heard: text, problems: new Set([0]), problemWords: [norm(word)] };
+  if (!best) {
+    // nothing heard that the dictionary knows: the recogniser can't be trusted here
+    return { ...base, score: 0, noSpeech: true, message: "这次没判准（识别出的内容查不到读音），不算。再说一次。" };
+  }
+  if (best.near && best.short) {
+    return { ...base, score: 85, segments: best.segments,
+      message: "很接近了。这么短的词识别本身不太准，这次算过。标出来的音可以再留意一下。" };
+  }
+  if (best.near) {
+    return { ...base, score: 60, segments: best.segments, message: "接近了，注意标出来的那个音，再听一遍标准发音。" };
+  }
+  return { ...base, score: 0, message: "和这个词差得比较多，再听一遍标准发音试试。" };
+}
+
 /* Text of a recording from OpenAI; null when that did not work. */
 async function transcribe(blob, reference) {
   const fd = new FormData();
@@ -1347,12 +1400,16 @@ async function assessBrowser(rec) {
         : "没听到声音，再试一次。这次不记成绩。",
     };
   }
-  const score = Math.round((m.said.size / m.n) * 100);
+  if (rec.item.isWord && m.said.size < m.n) return judgeWordBySound(rec, m, engine, text);
+  const near = await nearMisses(rec.item.example, m);
+  const score = Math.round(((m.said.size + 0.5 * near.size) / m.n) * 100);
   const problemUnits = new Set([...Array(m.n).keys()].filter((i) => !m.said.has(i)));
+  const nearWords = new Map([...near.values()].map((c) => [c.w, c]));
   return {
     engine,
     score,
     heard: text,
+    near: nearWords,
     ...mapUnitProblems(rec.item.example, problemUnits),
     message: engine === "openai"
       ? "看每个词有没有说到，语调和音素细节在 v0.3 加入。红色的词点一下可以单独听。"
@@ -1521,13 +1578,21 @@ function showResult(item, r) {
     `<div class="sub"><span>${label}</span><div class="bar"><i style="width:${v}%" data-band="${band(v)}"></i></div><b>${v}</b></div>`,
   ).join("");
   $("result-msg").textContent = r.message || "";
+  if (r.segments && item.isWord && item === current()) $("drill-ipa").innerHTML = ipaHtml(r.segments);
+  if (r.near && r.near.size) {
+    const n = document.createElement("span");
+    n.className = "near-list";
+    n.innerHTML = "接近（各算半分），注意标出的音：" + [...r.near.values()].map((c) =>
+      `<span class="near-item">${escapeHtml(c.word)} ${ipaHtml(c.segments)}</span>`).join("　");
+    $("result-msg").appendChild(n);
+  }
   if (state.showHeard && r.heard !== undefined) {
     const h = document.createElement("small");
     h.className = "heard";
     h.textContent = `识别到：${r.heard || "（空）"}`;
     $("result-msg").appendChild(h);
   }
-  if (item === current()) renderSentence(item, r.problems);
+  if (item === current() && !item.isWord) renderSentence(item, r.problems, r.near);
 }
 
 /* ---------- finishing a round ---------- */
@@ -1564,7 +1629,7 @@ async function startTailDrill(round) {
   let words = [];
   try {
     const p = await api("/api/progress");
-    words = p.problem_words.map((w) => w.word).slice(0, TAIL_WORDS);
+    words = p.words.due.map((w) => w.word).slice(0, TAIL_WORDS);
   } catch { /* no drill then */ }
   if (!words.length) return false;
   state.afterDrill = round;
@@ -1597,8 +1662,10 @@ function renderSummary(s, sum) {
   }
   $("sum-title").textContent = title;
   const mins = Math.max(1, Math.round((Date.now() - s.started) / 60000));
+  const drillNote = s.mode === "drill" && s.done.size
+    ? ` 过了 ${s.passed.size} 个，收进"最近过关"；${s.done.size - s.passed.size ? `${s.done.size - s.passed.size} 个过几天再练。` : "全部过了！"}` : "";
   $("sum-sub").textContent = (s.done.size
-    ? `这一组用了大约 ${mins} 分钟。` : "这一组还没有录音。") +
+    ? `这一组用了大约 ${mins} 分钟。` : "这一组还没有录音。") + drillNote +
     (s.mode === "today" && sum && sum.stuck
       ? ` 另外有 ${sum.stuck} 句最近总卡，已经放慢出现的频率，可以到进度页单独看看。` : "");
 
@@ -1708,12 +1775,25 @@ async function renderProgress() {
       <span class="stuck-text">${escapeHtml(x.example)}</span>
       <small>没过 ${x.fail_days} 天 · 最好 ${x.best} 分 · 下次 ${shortDate(x.next_day)}</small>
     </button>`).join("");
-  state.problemWords = p.problem_words.map((w) => w.word);
-  $("btn-drill-all").hidden = !p.problem_words.length;
-  const words = $("problem-words");
-  words.innerHTML = p.problem_words.length
-    ? p.problem_words.map((w) => `<button class="word" data-word="${escapeHtml(w.word)}">${escapeHtml(w.word)} <small>${w.count}</small></button>`).join("")
-    : `<p class="hint">现在没有问题词。</p>`;
+  renderWordStates(p.words);
+}
+
+function renderWordStates(w) {
+  state.dueWords = w.due.map((x) => x.word);
+  const chip = (x, extra = "") =>
+    `<button class="word" data-word="${escapeHtml(x.word)}">${escapeHtml(x.word)} <small>${extra}</small></button>`;
+  const btn = $("btn-drill-all");
+  btn.hidden = !w.due.length;
+  btn.textContent = `练 ${Math.min(DRILL_SIZE, w.due.length)} 个（待练 ${w.due.length} 个）`;
+  $("problem-words").innerHTML = w.due.length
+    ? w.due.map((x) => chip(x, x.count)).join("")
+    : `<p class="hint">${w.resting.length ? "今天该练的都练过了 ✓" : "现在没有问题词。"}</p>`;
+  $("resting-block").hidden = !w.resting.length;
+  $("resting-words").innerHTML = w.resting.map((x) => chip(x, shortDate(x.next_day))).join("");
+  $("cleared-block").hidden = !w.cleared.length;
+  $("cleared-summary").textContent = `最近过关 ${w.cleared.length} 个 ✓`;
+  $("cleared-words").innerHTML = w.cleared.map((x) =>
+    `<span class="word done">${escapeHtml(x.word)} <small>${shortDate(x.day)}</small></span>`).join("");
 }
 
 /* ---------- 30-day trend (two small charts, one measure each) ---------- */
@@ -1858,10 +1938,12 @@ function wire() {
   $("section-bars").addEventListener("click", (e) => {
     const b = e.target.closest(".secrow"); if (b) startFree(Number(b.dataset.section));
   });
-  $("problem-words").addEventListener("click", (e) => {
-    const b = e.target.closest(".word"); if (b) startDrill(b.dataset.word);
-  });
-  $("btn-drill-all").addEventListener("click", () => startDrill((state.problemWords || [])[0]));
+  for (const id of ["problem-words", "resting-words"]) {
+    $(id).addEventListener("click", (e) => {
+      const b = e.target.closest("button.word"); if (b) startDrill(b.dataset.word);
+    });
+  }
+  $("btn-drill-all").addEventListener("click", () => startDrill((state.dueWords || [])[0]));
   $("stuck").addEventListener("click", (e) => {
     const b = e.target.closest(".stuck-row");
     if (b) startList((state.stuck || []).map((x) => x.id), b.dataset.id, "总卡的句子");

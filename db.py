@@ -77,7 +77,7 @@ FUNCTION_WORDS = {
 }
 
 ACHIEVEMENTS = {
-    "first_pass": ("第一次达标", "第一句读到 85 分以上"),
+    "first_pass": ("第一次达标", "第一句达标"),
     "first_100": ("满分", "第一次拿到 100 分"),
     "comeback": ("逆袭", "一句话从 40 分以下练到 90 分以上"),
     "smooth_10": ("渐入佳境", "10 句达到 ★★ 说顺"),
@@ -166,6 +166,43 @@ class Store:
                         continue
                     counts[w] += 1
         return counts.most_common(limit)
+
+    def word_states(self, today, limit=60, cleared_days=14):
+        """Problem words split for the progress page:
+        due      - to practise now (never drilled, or its rest is over)
+        resting  - drilled without passing; back after 1, 2, 4, then 7 days
+        cleared  - passed in a drill in the last `cleared_days` days and not
+                   missed in a sentence since
+        """
+        today = _day(today)
+        counts = dict(self.problem_words(limit))
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT word, created_at, day, cleared FROM word_attempts ORDER BY id"
+            ).fetchall()
+        last_clear, tries = {}, {}
+        for word, created_at, day, cleared in rows:
+            if cleared:
+                last_clear[word] = (created_at, day)
+                tries.pop(word, None)            # tries before a clear no longer count
+            else:
+                tries.setdefault(word, set()).add(day)
+        due, resting = [], []
+        for word, count in counts.items():
+            days = tries.get(word)
+            if not days:
+                due.append({"word": word, "count": count})
+                continue
+            nxt = max(_day(d) for d in days) + timedelta(days=weak_wait(len(days)))
+            if today >= nxt:
+                due.append({"word": word, "count": count})
+            else:
+                resting.append({"word": word, "count": count, "next_day": nxt.isoformat()})
+        since = (today - timedelta(days=cleared_days)).isoformat()
+        cleared = [{"word": w, "day": d} for w, (_, d) in last_clear.items()
+                   if w not in counts and d >= since]
+        cleared.sort(key=lambda x: x["day"], reverse=True)
+        return {"due": due, "resting": resting, "cleared": cleared}
 
     def add_word_attempt(self, word, score, cleared, heard=None):
         now = self.now()

@@ -67,6 +67,15 @@ check("one word written as two by the recogniser", () => {
   assert.deepStrictEqual(missing("It is an issue.", "it is a n issue"), ["an"]);
 });
 
+check("near-miss candidates: one unheard word in one word's place", () => {
+  const { nearCandidates } = require("../static/match.js");
+  const s = "We rolled back the deployment and checked the metrics.";
+  const m = matchSentence(s, "we road back the deployment and checked the matrix");
+  assert.deepStrictEqual(nearCandidates(s, m).map((c) => [c.word, c.heard]), [["rolled", "road"], ["metrics", "matrix"]]);
+  const skipped = matchSentence(s, "we back the deployment and checked the metrics");
+  assert.deepStrictEqual(nearCandidates(s, skipped), []);       // nothing heard in its place
+});
+
 check("a single term in word drill", () => {
   assert.strictEqual(score("DeepFM", "deep FM"), 100);
   assert.strictEqual(score("DeepFM", ""), 0);

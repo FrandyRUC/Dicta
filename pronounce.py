@@ -46,12 +46,13 @@ def _phone(p):
     return base, (int(stress) if stress else None)
 
 
-def arpabet_to_ipa(phones):
+def arpabet_to_ipa(phones, parts=False):
     """['AA2','B','L','AH0','G','EY1','SH','AH0','N'] → 'ˌɑːbləˈɡeɪʃən'.
 
     Secondary stress is shown the way learners' dictionaries show it: only
     before the main stress and not on the syllable right before it
     (ablation /əˈbleɪʃən/, accessed /ˈæksest/, but obligation /ˌɑːbləˈɡeɪʃən/).
+    With parts=True, a list with one IPA piece per phone.
     """
     parsed = [_phone(p) for p in phones]
     vowels = [i for i, (_, s) in enumerate(parsed) if s is not None]
@@ -75,22 +76,59 @@ def arpabet_to_ipa(phones):
                         break
                 marks[v - k] = "ˈ" if stress[v] == 1 else "ˌ"
             prev = v
-    out = []
+    out = []                          # one piece per phone, stress mark included
     for i, (base, _) in enumerate(parsed):
-        if i in marks:
-            out.append(marks[i])
         s = stress.get(i, 0)
         if base == "AH":
-            out.append("ʌ" if s else "ə")
+            sound = "ʌ" if s else "ə"
         elif base == "ER":
-            out.append("ɝː" if s else "ɚ")
+            sound = "ɝː" if s else "ɚ"
         elif base in ("IY", "UW") and not s and vowels and len(vowels) > 1:
-            out.append("i" if base == "IY" else "u")    # happy, evaluate
+            sound = "i" if base == "IY" else "u"    # happy, evaluate
         elif base in VOWELS:
-            out.append(VOWELS[base])
+            sound = VOWELS[base]
         else:
-            out.append(CONSONANTS.get(base, base.lower()))
-    return "".join(out)
+            sound = CONSONANTS.get(base, base.lower())
+        out.append(marks.get(i, "") + sound)
+    return out if parts else "".join(out)
+
+
+def _base(p):
+    return re.sub(r"\d", "", p)
+
+
+def phone_diff(target, heard):
+    """Edit distance between two phone lists (stress ignored), and the target
+    phones involved: substituted or missing ones, or the one next to an
+    extra sound."""
+    a, b = [_base(p) for p in target], [_base(p) for p in heard]
+    n, m = len(a), len(b)
+    d = [[0] * (m + 1) for _ in range(n + 1)]
+    for i in range(n + 1):
+        d[i][0] = i
+    for j in range(m + 1):
+        d[0][j] = j
+    for i in range(1, n + 1):
+        for j in range(1, m + 1):
+            d[i][j] = min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] != b[j - 1]))
+    marked, i, j = set(), n, m
+    while i > 0 or j > 0:
+        if i > 0 and j > 0 and d[i][j] == d[i - 1][j - 1] + (a[i - 1] != b[j - 1]):
+            if a[i - 1] != b[j - 1]:
+                marked.add(i - 1)          # said differently
+            i, j = i - 1, j - 1
+        elif i > 0 and d[i][j] == d[i - 1][j] + 1:
+            marked.add(i - 1)              # left out (rolled → road: the /l/)
+            i -= 1
+        else:
+            marked.add(min(i, n - 1))      # an extra sound: mark where it went in
+            j -= 1
+    return d[n][m], marked
+
+
+def near_miss(distance, target_len):
+    """One sound off, or two in a long word: close, not a different word."""
+    return distance == 1 or (distance == 2 and target_len >= 7)
 
 
 class Dictionary:
@@ -120,6 +158,28 @@ class Dictionary:
                 if self._words is None:
                     self._words = self._load() if self.path.exists() else {}
         return self._words.get(word.lower())
+
+
+class PhoneCompare:
+    """How close a heard word is to the target, by their dictionary phones."""
+
+    def __init__(self, dictionary=None):
+        self.dictionary = dictionary or Dictionary()
+
+    def compare(self, target, heard):
+        tw = target.strip().lower().replace("’", "'")
+        hw = heard.strip().lower().replace("’", "'").strip(".,!?;:")
+        tp, hp = self.dictionary.phones(tw), self.dictionary.phones(hw)
+        if not tp or not hp:
+            return None                     # can't tell: not judged
+        dist, marked = phone_diff(tp, hp)
+        pieces = arpabet_to_ipa(tp, parts=True)
+        return {
+            "target": target, "distance": dist,
+            "near": dist > 0 and near_miss(dist, len(tp)),
+            "short": len(tp) <= 3,          # too short for the recogniser to be sure
+            "segments": [{"text": s, "bad": i in marked} for i, s in enumerate(pieces)],
+        }
 
 
 class Pronouncer:
