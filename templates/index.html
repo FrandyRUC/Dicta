@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Dicta</title>
-  <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}">
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <link rel="icon" href="{{ static_url('favicon.svg') }}">
+  <link rel="stylesheet" href="{{ static_url('style.css') }}">
 </head>
 <body>
   <header class="topbar">
@@ -199,9 +199,9 @@
   <div class="pops" id="pops"></div>
   <div class="toast" id="toast" hidden></div>
 
-  <script src="{{ url_for('static', filename='match.js') }}" defer></script>
-  <script src="{{ url_for('static', filename='azure.js') }}" defer></script>
-  <script src="{{ url_for('static', filename='vad.js') }}" defer></script>
-  <script src="{{ url_for('static', filename='app.js') }}" defer></script>
+  <script src="{{ static_url('match.js') }}" defer></script>
+  <script src="{{ static_url('azure.js') }}" defer></script>
+  <script src="{{ static_url('vad.js') }}" defer></script>
+  <script src="{{ static_url('app.js') }}" defer></script>
 </body>
 </html>

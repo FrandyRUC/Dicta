@@ -1564,8 +1564,10 @@ function showError(msg) {
 function showResult(item, r) {
   $("result").hidden = false;
   const big = $("score-big");
-  big.textContent = r.score;
-  big.dataset.band = band(r.score);
+  // not judged (nothing recognised, or nothing it could be checked against):
+  // no score, so no 0 on the screen
+  big.textContent = r.noSpeech ? "—" : r.score;
+  big.dataset.band = r.noSpeech ? "" : band(r.score);
   big.classList.remove("pop-in"); void big.offsetWidth; big.classList.add("pop-in");
   const subs = [["发音准确", r.accuracy], ["流利度", r.fluency], ["完整度", r.completeness], ["语调节奏", r.prosody]]
     .filter(([, v]) => v !== null && v !== undefined);

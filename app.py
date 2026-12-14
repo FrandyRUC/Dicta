@@ -1,4 +1,5 @@
 import functools
+from pathlib import Path
 import logging
 import hmac
 import re
@@ -99,6 +100,17 @@ def item_view(item, stat, today):
 
 def current_streak():
     return streak(store.done_days(), store.today())
+
+
+@app.context_processor
+def static_with_version():
+    """static_url('app.js') → /static/app.js?v=<file time>, so a browser never
+    keeps running old scripts after an update."""
+    def static_url(filename):
+        path = Path(app.static_folder) / filename
+        v = int(path.stat().st_mtime) if path.exists() else 0
+        return url_for("static", filename=filename, v=v)
+    return {"static_url": static_url}
 
 
 @app.route("/api/items")
