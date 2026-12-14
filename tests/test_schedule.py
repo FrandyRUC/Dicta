@@ -1,6 +1,7 @@
 from datetime import date
 
-from db import build_session, check_achievements, item_schedule, item_stage, stats_from_rows, streak
+from db import (build_session, check_achievements, item_schedule, item_stage, stats_from_rows,
+                stuck_items, streak, trend, weak_due)
 
 D = date(2026, 12, 13)
 
@@ -76,25 +77,68 @@ def test_achievements():
     assert "streak_7" not in keys
 
 
-def test_reviews_capped_and_mixed_with_new():
+def test_short_rounds_half_new_and_carry_over():
     its = items(40)
     # 20 sentences passed once yesterday: all due for their second-day check today
     st = stats_from_rows(rows(*[(f"i{k}", "2026-12-12", 90) for k in range(20)]), 85)
-    s = build_session(its, st, D, new_per_day=8, size=25, max_reviews=10)
+    s = build_session(its, st, D, new_per_day=8, size=10)
     kinds = [q["kind"] for q in s["queue"]]
-    assert s["counts"] == {"review": 10, "new": 8, "weak": 0}
-    assert s["reviews_left"] == 10
-    assert kinds[:2] == ["review", "new"] and "new" in kinds[:3]
-    assert max(i for i, k in enumerate(kinds) if k == "new") < 17   # spread, not piled at the end
-    # nothing new left: reviews are not capped
+    assert s["counts"] == {"review": 5, "new": 5, "weak": 0}
+    assert s["reviews_left"] == 15 and s["new_today_left"] == 3
+    assert kinds[:2] == ["new", "review"]
+    # few reviews due: new sentences fill the round, within today's quota
+    st = stats_from_rows(rows(("i0", "2026-12-12", 90), ("i1", "2026-12-12", 90)), 85)
+    s = build_session(its, st, D, new_per_day=8, size=10)
+    assert s["counts"] == {"review": 2, "new": 8, "weak": 0}
+    # nothing new left: the whole round is reviews
     st_all = stats_from_rows(rows(*[(f"i{k}", "2026-12-12", 90) for k in range(40)]), 85)
-    s = build_session(its, st_all, D, new_per_day=8, size=25, max_reviews=10)
-    assert s["counts"]["review"] == 25
+    s = build_session(its, st_all, D, new_per_day=8, size=10)
+    assert s["counts"]["review"] == 10
+
+
+def test_weak_sentences_take_at_most_two_places():
+    its = items(40)
+    st = stats_from_rows(rows(*[(f"i{k}", "2026-12-12", 40) for k in range(6)]), 85)
+    s = build_session(its, st, D, new_per_day=8, size=10)
+    assert s["counts"] == {"review": 0, "new": 8, "weak": 2}
+    s = build_session(its, st, D, new_per_day=2, size=10)          # short round: filled
+    assert s["counts"] == {"review": 0, "new": 2, "weak": 6}
 
 
 def test_second_day_checks_come_before_older_reviews():
     its = items(3)
     st = stats_from_rows(rows(("i0", "2026-12-01", 90), ("i0", "2026-12-02", 90),   # stage 2, overdue
                               ("i1", "2026-12-12", 90)), 85)                          # stage 1
-    s = build_session(its, st, D, new_per_day=0, size=25, max_reviews=1)
-    assert [q["id"] for q in s["queue"]] == ["i1", "i0"]   # no new: cap lifted, stage 1 first
+    s = build_session(its, st, D, new_per_day=0, size=10)
+    assert [q["id"] for q in s["queue"]] == ["i1", "i0"]   # stage 1 first
+
+
+def test_sentences_that_keep_failing_rest_longer():
+    one = stats_from_rows(rows(("a", "2026-12-12", 40)), 85)["a"]
+    assert weak_due(one, D)                                   # missed once: back next day
+    three = stats_from_rows(rows(("a", "2026-12-08", 40), ("a", "2026-12-10", 50), ("a", "2026-12-12", 60)), 85)["a"]
+    assert not weak_due(three, D)                              # missed on 3 days: waits 4
+    assert weak_due(three, date(2026, 12, 16))
+    its = items(3)
+    st = stats_from_rows(rows(("i0", "2026-12-08", 40), ("i0", "2026-12-10", 50), ("i0", "2026-12-12", 60),
+                              ("i1", "2026-12-12", 40)), 85)
+    s = build_session(its, st, D, new_per_day=0, size=10)
+    assert [q["id"] for q in s["queue"]] == ["i1"]
+    stuck = stuck_items(its, st)
+    assert [x["id"] for x in stuck] == ["i0"] and stuck[0]["fail_days"] == 3 and stuck[0]["next_day"] == "2026-12-16"
+
+
+def test_trend_counts_smooth_sentences_by_day():
+    st = stats_from_rows(rows(("a", "2026-12-01", 90), ("a", "2026-12-03", 90),     # smooth from 12-03
+                              ("b", "2026-12-10", 90), ("b", "2026-12-12", 95),     # smooth from 12-12
+                              ("c", "2026-12-12", 90)), 85)                        # stage 1 only
+    out = trend(st, {"2026-12-12": (3, 91.7)}, D, days=14)
+    assert len(out) == 14 and out[0]["day"] == "2026-11-30" and out[-1]["day"] == "2026-12-13"
+    by = {x["day"]: x for x in out}
+    assert by["2026-12-02"]["smooth"] == 0 and by["2026-12-03"]["smooth"] == 1
+    assert by["2026-12-12"]["smooth"] == 2 and by["2026-12-13"]["smooth"] == 2
+    assert by["2026-12-12"]["attempts"] == 3 and by["2026-12-12"]["avg"] == 92
+    assert by["2026-12-11"]["avg"] is None
+    # sentences smooth before the window are counted from its first day
+    short = trend(st, {}, D, days=3)                       # 12-11 .. 12-13
+    assert [x["smooth"] for x in short] == [1, 2, 2]

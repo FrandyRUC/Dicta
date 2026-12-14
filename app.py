@@ -7,10 +7,11 @@ import urllib.request
 from flask import Flask, jsonify, redirect, render_template, request, send_file, session, url_for
 
 from config import Config
-from db import (ACHIEVEMENTS, STAGES, Store, achievement_info, build_session, check_achievements,
+from db import (ACHIEVEMENTS, STAGES, stuck_items, trend, Store, achievement_info, build_session, check_achievements,
                 item_schedule, streak)
 from parser import parse_file, tokens
 from pronounce import Pronouncer
+from stt import STTError, Transcriber
 from translate import TranslationError, Translator
 from tts import Speaker, TTSError
 
@@ -19,6 +20,7 @@ app.config.from_object(Config)
 store = Store(Config.DATABASE, Config.TIMEZONE)
 translator = Translator(Config, store)
 pronouncer = Pronouncer(Config, store)
+transcriber = Transcriber(Config)
 speaker = Speaker(Config)
 
 _content_cache = {"mtime": None, "sections": [], "items": [], "speakable": set()}
@@ -109,6 +111,7 @@ def api_items():
         tts=speaker.provider,
         tts_version=speaker.version,
         translation=translator.enabled,
+        stt="openai" if transcriber.enabled else "browser",
         pass_score=Config.PASS_SCORE,
         stages=STAGES,
     )
@@ -129,13 +132,12 @@ def api_today():
 
     extra = arg("extra", 0, 100)
     new_per_day = arg("new", Config.NEW_PER_DAY, 30)
-    max_reviews = arg("reviews", Config.REVIEWS_PER_ROUND, Config.SESSION_SIZE)
-    session_ = build_session(items, stats, today, new_per_day, Config.SESSION_SIZE, extra,
-                             max_reviews=max_reviews)
+    size = max(1, arg("size", Config.SESSION_SIZE, 40))
+    session_ = build_session(items, stats, today, new_per_day, size, extra)
     return jsonify(
         **session_,
         new_per_day=new_per_day,
-        max_reviews=max_reviews,
+        size=size,
         day=today.isoformat(),
         done=today in store.done_days(),
         streak=current_streak(),
@@ -169,7 +171,7 @@ def api_attempt():
     item = by_id.get(data.get("item_id"))
     if item is None:
         return jsonify(error="unknown item"), 400
-    if data.get("engine") not in ("azure", "browser"):
+    if data.get("engine") not in ("azure", "browser", "openai"):
         return jsonify(error="unknown engine"), 400
     try:
         fields = {k: _number(data.get(k)) for k in
@@ -256,6 +258,32 @@ def api_save_recording():
     return jsonify(ok=True, saved=kinds)
 
 
+@app.route("/api/transcribe", methods=["POST"])
+@login_required
+def api_transcribe():
+    """Text of a recording, for scoring. `reference` is the sentence or word
+    being practised; only its technical terms are passed on as hints."""
+    if not transcriber.enabled:
+        return jsonify(error="no speech-to-text provider configured"), 404
+    f = request.files.get("audio")
+    if f is None:
+        return jsonify(error="audio required"), 400
+    mime = (f.mimetype or "").split(";")[0].strip().lower()
+    ext = _AUDIO_TYPES.get(mime)
+    if not ext:
+        return jsonify(error="unsupported audio type"), 400
+    blob = f.read(_MAX_RECORDING + 1)
+    if not blob or len(blob) > _MAX_RECORDING:
+        return jsonify(error="recording empty or too large"), 400
+    reference = (request.form.get("reference") or "")[:500]
+    try:
+        text = transcriber.transcribe(blob, mime, f"rec.{ext}", reference)
+    except STTError as exc:
+        app.logger.warning("transcription failed: %s", exc)
+        return jsonify(error=f"transcription failed: {exc}"), 502
+    return jsonify(text=text)
+
+
 @app.route("/api/recordings/<item_id>/<kind>")
 @login_required
 def api_get_recording(item_id, kind):
@@ -296,6 +324,7 @@ def api_summary():
                     "first_score": round(first["score"]), "first_day": first["day"],
                     "latest_score": round(latest["score"])}
     return jsonify(
+        stuck=len(stuck_items(items, stats)),
         practised=len(practised),
         passed=len(passed),
         attempts=store.today_count(),
@@ -303,6 +332,17 @@ def api_summary():
         streak=current_streak(),
         best=best,
     )
+
+
+@app.route("/api/trend")
+@login_required
+def api_trend():
+    """The last 30 days: sentences said smoothly so far, daily attempts and average score."""
+    from datetime import timedelta
+    today = store.today()
+    since = (today - timedelta(days=29)).isoformat()
+    stats = store.item_stats(Config.PASS_SCORE)
+    return jsonify(days=trend(stats, store.daily_scores(since), today))
 
 
 @app.route("/api/progress")
@@ -325,6 +365,7 @@ def api_progress():
         totals=totals,
         sections=list(by_section.values()),
         problem_words=[{"word": w, "count": c} for w, c in store.problem_words()],
+        stuck=stuck_items(items, stats),
         today=store.today_count(),
         streak=current_streak(),
         achievements=[{**achievement_info(k, sections), "unlocked_at": v["unlocked_at"]}

@@ -45,19 +45,23 @@ class Config:
     OPENAI_TTS_VOICE = os.environ.get("OPENAI_TTS_VOICE", "alloy")
     # Single words: the classic model says isolated words cleanly; the newer
     # model can blur a one-word input. Set to the same as OPENAI_TTS_MODEL to disable.
-    OPENAI_TTS_WORD_MODEL = os.environ.get("OPENAI_TTS_WORD_MODEL", "tts-1-hd")
+    # tts-1-hd is announced to shut down on 2027-01-06
+    OPENAI_TTS_WORD_MODEL = os.environ.get("OPENAI_TTS_WORD_MODEL", "gpt-4o-mini-tts")
+    # Speech to text for scoring: "auto" uses OpenAI when OPENAI_API_KEY is set,
+    # "browser" keeps the browser's own recogniser only.
+    STT_PROVIDER = os.environ.get("STT_PROVIDER", "auto").lower()
+    OPENAI_STT_MODEL = os.environ.get("OPENAI_STT_MODEL", "gpt-transcribe")
     # Chinese translation of each example sentence (made once, then kept in the database).
     OPENAI_TEXT_MODEL = os.environ.get("OPENAI_TEXT_MODEL", "gpt-6-luna")
     # auto | azure | openai | browser
     TTS_PROVIDER = os.environ.get("TTS_PROVIDER", "auto")
     # A recording at or above this score passes. Passing on one day = stage 1
     # (read once); passing on a second, different day = stage 2 (said smoothly).
-    PASS_SCORE = int(os.environ.get("PASS_SCORE") or os.environ.get("MASTERY_SCORE") or "85")
+    PASS_SCORE = int(os.environ.get("PASS_SCORE") or os.environ.get("MASTERY_SCORE") or "80")
     # Today's practice: at most this many new sentences a day, this many in one round.
     NEW_PER_DAY = int(os.environ.get("NEW_PER_DAY", "8"))
-    SESSION_SIZE = int(os.environ.get("SESSION_SIZE", "25"))
-    # Reviews in one round; the rest wait. The page can change both per user.
-    REVIEWS_PER_ROUND = int(os.environ.get("REVIEWS_PER_ROUND", "10"))
+    # Sentences in one round (about 5 minutes); the page can change it.
+    SESSION_SIZE = int(os.environ.get("SESSION_SIZE", "10"))
     # First and latest recording of each sentence, for the before/after replay.
     RECORDINGS_DIR = _path("RECORDINGS_DIR", "data/recordings")
     TIMEZONE = os.environ.get("TZ_NAME", "America/Vancouver")

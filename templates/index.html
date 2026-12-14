@@ -32,11 +32,11 @@
               <option value="5">5</option><option value="8">8</option><option value="12">12</option>
               <option value="15">15</option><option value="20">20</option>
             </select></label>
-          <label title="一组里复习句子的上限，多出来的留到下一组；复习按“隔天确认”优先，再按久没练的优先">每组复习最多
-            <select id="set-reviews">
+          <label title="一组大约每句半分钟；练完一组就算完成今天的任务，想多练就再来一组">每组
+            <select id="set-size">
               <option value="5">5</option><option value="10">10</option><option value="15">15</option>
-              <option value="25">不限</option>
-            </select></label>
+              <option value="20">20</option>
+            </select> 句</label>
         </div>
         <p class="hero-hint" id="hero-hint">回车开始 · 标准发音放完会自动录音，说完停 2 秒自动打分，中间想一想不会被打断</p>
       </div>
@@ -150,6 +150,18 @@
     <!-- Progress -->
     <section id="view-progress" class="view" hidden>
       <div class="stats" id="stats"></div>
+      <h2>最近 30 天</h2>
+      <div class="trend">
+        <figure class="chart">
+          <figcaption>说顺的句子（累计）</figcaption>
+          <div class="chart-box" id="chart-smooth"></div>
+        </figure>
+        <figure class="chart">
+          <figcaption>每天的平均分 <small>没练的日子空着</small></figcaption>
+          <div class="chart-box" id="chart-avg"></div>
+        </figure>
+      </div>
+      <details class="trend-table"><summary>看数字</summary><table id="trend-table"></table></details>
       <div class="map-head">
         <h2>点亮地图</h2>
         <div class="legend" id="legend2"></div>
@@ -158,6 +170,11 @@
       <h2>按小节</h2>
       <p class="hint">点一节，从头自由练习；练完会提示继续下一节。</p>
       <div class="sections" id="section-bars"></div>
+      <div id="stuck-block" hidden>
+        <h2>最近总卡的句子</h2>
+        <p class="hint">这几句好几天都没过，已经放慢了出现的频率，不会天天来。点一句，从它开始单独练这几句。总是识别不对的话，也可能是句子太长，可以考虑在笔记里改短。</p>
+        <div class="stuck" id="stuck"></div>
+      </div>
       <h2>成就</h2>
       <div class="badges" id="badges"></div>
       <div class="words-head">

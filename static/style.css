@@ -285,3 +285,30 @@ h2 { font-size: 16px; margin: 32px 0 12px; }
 .counter { white-space: nowrap; }
 .ipa { font-family: "Charis SIL", "Doulos SIL", "Lucida Sans Unicode", "Segoe UI", system-ui, sans-serif; font-size: 22px; color: var(--accent); margin: -4px 0 10px; letter-spacing: .3px; }
 .reps .passed { color: var(--good); font-weight: 600; }
+
+.stuck { display: grid; gap: 6px; }
+.stuck-row { display: grid; gap: 2px; text-align: left; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; font: inherit; cursor: pointer; }
+.stuck-row:hover { border-color: var(--accent); }
+.stuck-text { font-size: 15px; color: var(--ink); }
+.stuck-row small { color: var(--muted); font-size: 12px; }
+
+/* 30-day trend */
+.trend { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.chart { margin: 0; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px 6px; }
+.chart figcaption { font-size: 13px; color: var(--ink); margin-bottom: 4px; }
+.chart figcaption small { color: var(--muted); margin-left: 6px; }
+.chart svg { width: 100%; height: auto; display: block; }
+.chart .grid { stroke: #ecebe5; stroke-width: 1; }
+.chart .tick { font-size: 15px; fill: var(--muted); }
+.chart .line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.chart .dot { fill: var(--accent); stroke: var(--card); stroke-width: 2; }
+.chart .end { font-size: 17px; font-weight: 600; fill: var(--ink); }
+.chart .bar { fill: var(--accent); opacity: .85; }
+.chart .pass { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 4 4; }
+.chart .cross { stroke: var(--muted); stroke-width: 1; }
+.chart .hit { fill: transparent; }
+.chart-tip { position: fixed; z-index: 12; pointer-events: none; background: var(--ink); color: #fff; font-size: 12px; padding: 4px 8px; border-radius: 6px; white-space: nowrap; }
+.trend-table { margin-top: 8px; font-size: 13px; color: var(--muted); }
+.trend-table table { border-collapse: collapse; margin-top: 6px; }
+.trend-table th, .trend-table td { padding: 3px 12px 3px 0; text-align: left; font-variant-numeric: tabular-nums; }
+@media (max-width: 640px) { .trend { grid-template-columns: 1fr; } }

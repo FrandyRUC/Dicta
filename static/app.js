@@ -7,7 +7,7 @@ const state = {
   byId: new Map(),
   sections: [],
   engine: "browser",
-  passScore: 85,
+  passScore: 80,
   stages: {},
   today: null,        // last /api/today answer
   session: null,      // {mode, queue:[{id, kind}], pos, ...} see startSession()
@@ -435,9 +435,9 @@ function todayKey() {
 function todayQuery(extra) {
   const q = new URLSearchParams();
   if (extra) q.set("extra", extra);
-  const nw = store.get("newPerDay", null), rv = store.get("reviewsPerRound", null);
+  const nw = store.get("newPerDay", null), sz = store.get("roundSize", null);
   if (nw !== null) q.set("new", nw);
-  if (rv !== null) q.set("reviews", rv);
+  if (sz !== null) q.set("size", sz);
   const s = q.toString();
   return "/api/today" + (s ? "?" + s : "");
 }
@@ -453,16 +453,16 @@ async function loadToday() {
 
 function renderPlanSettings() {
   const t = state.today;
-  const nw = $("set-new"), rv = $("set-reviews");
+  const nw = $("set-new"), rv = $("set-size");
   nw.value = String(t.new_per_day);
   if (nw.value !== String(t.new_per_day)) {   // a value not in the list
     nw.add(new Option(String(t.new_per_day), String(t.new_per_day)));
     nw.value = String(t.new_per_day);
   }
-  rv.value = String(t.max_reviews);
-  if (rv.value !== String(t.max_reviews)) {
-    rv.add(new Option(String(t.max_reviews), String(t.max_reviews)));
-    rv.value = String(t.max_reviews);
+  rv.value = String(t.size);
+  if (rv.value !== String(t.size)) {
+    rv.add(new Option(String(t.size), String(t.size)));
+    rv.value = String(t.size);
   }
 }
 
@@ -483,11 +483,11 @@ function renderHome() {
     if (c.review) parts.push(`复习 ${c.review}`);
     if (c.new) parts.push(`新句 ${c.new}`);
     if (c.weak) parts.push(`回炉 ${c.weak}`);
-    const minutes = Math.max(3, Math.round((n * 45) / 60));
-    $("hero-kicker").textContent = t.done ? "今天的任务已完成，这是加练" : "今天的练习";
+    const minutes = Math.max(2, Math.round((n * 30) / 60));
+    $("hero-kicker").textContent = t.done ? "今天的任务已完成 ✓ 这是加练的一组" : "今天的练习 · 练完一组就算完成";
     $("hero-title").textContent = `${n} 句，约 ${minutes} 分钟`;
     $("hero-plan").textContent = parts.join(" · ") +
-      (t.reviews_left ? `（另有 ${t.reviews_left} 句复习留到下一组）` : "");
+      (t.reviews_left ? `（还有 ${t.reviews_left} 句复习在后面几组）` : "");
     btn.textContent = t.attempts_today && !t.done ? "继续今天的练习" : "开始今天的练习";
     btn.dataset.action = "start";
     $("hero-hint").hidden = false;
@@ -498,7 +498,7 @@ function renderHome() {
     $("hero-plan").textContent = t.new_left
       ? `还有 ${t.new_left} 个新句没学。想多练就再来一组。`
       : "所有句子都学过了，复习会按时间自动出现。";
-    btn.textContent = t.new_left ? "再来一组（+8 新句）" : "回顾进度";
+    btn.textContent = t.new_left ? `再来一组（+${t.new_per_day} 新句）` : "回顾进度";
     btn.dataset.action = t.new_left ? "more" : "progress";
     $("hero-hint").hidden = true;
   }
@@ -509,7 +509,7 @@ function renderHome() {
 
 async function moreRound() {
   const k = "extra." + todayKey();
-  store.set(k, store.get(k, 0) + 8);
+  store.set(k, store.get(k, 0) + ((state.today && state.today.new_per_day) || 8));
   await loadToday();
   if (state.today.queue.length) startToday();
   else { renderHome(); toast("没有更多新句了"); }
@@ -519,7 +519,7 @@ async function moreRound() {
 
 function startToday() {
   if (!state.today || !state.today.queue.length) return;
-  startSession({ mode: "today", queue: state.today.queue.map((q) => ({ ...q })), pos: 0 });
+  startSession({ mode: "today", queue: state.today.queue.map((q) => ({ ...q })), pos: 0, wasDone: !!state.today.done });
 }
 
 function startFree(sectionNumber, startId) {
@@ -527,6 +527,14 @@ function startFree(sectionNumber, startId) {
   if (!queue.length) return;
   const pos = Math.max(0, queue.findIndex((q) => q.id === startId));
   startSession({ mode: "free", section: sectionNumber, queue, pos });
+}
+
+/* Practise a given list of sentences, starting at `startId`. */
+function startList(ids, startId, label) {
+  const queue = ids.map((id) => ({ id, kind: "free" }));
+  if (!queue.length) return;
+  const at = Math.max(0, ids.indexOf(startId));
+  startSession({ mode: "list", label, queue: [...queue.slice(at), ...queue.slice(0, at)], pos: 0 });
 }
 
 /* Drill all problem words one at a time, starting at `fromWord`. */
@@ -634,7 +642,8 @@ function renderRunbar() {
   if (s.mode === "free") {
     const sec = state.sections.find((x) => x.number === s.section);
     label = `自由练习 · 第 ${s.section} 节${sec ? " " + sec.title.split(" — ")[0] : ""}`;
-  } else if (s.mode === "drill") label = "问题词单练";
+  } else if (s.mode === "drill") label = s.tail ? "顺手练几个问题词" : "问题词单练";
+  else if (s.mode === "list") label = s.label;
   $("run-label").textContent = label;
   renderAutoButton();
 }
@@ -741,7 +750,7 @@ function renderReps(item) {
   const s = state.session;
   const passed = s && s.passed.has(item.id);
   $("reps").innerHTML = (passed ? `<span class="passed">过 ✓</span>` : `说对一次就过 · 最多 ${WORD_TRIES} 次`) +
-    (isTechnical(item.word) ? `<small class="tech-note">这类术语浏览器拼不出来，听到你说了就算对；读得准不准请对照标准音自己听</small>` : "");
+    (isTechnical(item.word) && state.stt !== "openai" ? `<small class="tech-note">这类术语浏览器拼不出来，听到你说了就算对；读得准不准请对照标准音自己听</small>` : "");
 }
 
 function renderZh() {
@@ -1026,6 +1035,11 @@ async function stopRecording() {
   if (rec.ctx) rec.ctx.close().catch(() => {});
   const blob = new Blob(rec.chunks, { type: rec.recorder.mimeType || "audio/webm" });
   setMine(blob);
+  // send the recording off for the text that is scored, while the browser's
+  // own recogniser finishes in parallel as a fallback
+  if (state.stt === "openai" && state.engine === "browser" && !rec.noSpeech && blob.size) {
+    rec.sttPromise = transcribe(blob, rec.item.example);
+  }
 
   if (rec.noSpeech) {
     if (rec.recognition) rec.recognition.abort?.();
@@ -1268,32 +1282,63 @@ function heardText(rec) {
   return [...rec.heard, rec.interim || ""].join(" ");
 }
 
-async function assessBrowser(rec) {
-  if (!rec.recognition) {
-    showError("这个浏览器不支持语音识别，没法打分。请用 Chrome 或 Safari，或者配置 Azure。");
+/* Text of a recording from OpenAI; null when that did not work. */
+async function transcribe(blob, reference) {
+  const fd = new FormData();
+  const type = (blob.type || "audio/webm").split(";")[0];
+  const ext = { "audio/mp4": "m4a", "audio/ogg": "ogg" }[type] || "webm";
+  fd.append("audio", new File([blob], `rec.${ext}`, { type }));
+  fd.append("reference", reference);
+  try {
+    const res = await fetch("/api/transcribe", { method: "POST", body: fd });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.status);
+    return (await res.json()).text;
+  } catch (e) {
+    console.warn("transcription failed, using the browser's recogniser", e);
     return null;
   }
-  await Promise.race([rec.recogDone, sleep(1500)]);
-  // A single short word often gets no result until a second or two after
-  // stopping; keep waiting a little longer when nothing has come yet.
-  if (!heardText(rec).trim()) await Promise.race([rec.recogDone, sleep(3000)]);
-  const m = matchSentence(rec.item.example, heardText(rec));
+}
+
+async function assessBrowser(rec) {
+  // OpenAI first (much better with single words and model names); the
+  // browser's recogniser when that is not set up or fails
+  let text = null, engine = "browser";
+  if (rec.sttPromise) {
+    text = await Promise.race([rec.sttPromise, sleep(10000).then(() => null)]);
+    if (text !== null) engine = "openai";
+  }
+  if (!text || !text.trim()) {
+    if (!rec.recognition && text === null) {
+      showError("这个浏览器不支持语音识别，没法打分。请用 Chrome 或 Safari，或者配置 OpenAI / Azure。");
+      return null;
+    }
+    if (rec.recognition) {
+      await Promise.race([rec.recogDone, sleep(1500)]);
+      // A single short word often gets no result until a second or two after
+      // stopping; keep waiting a little longer when nothing has come yet.
+      if (!heardText(rec).trim()) await Promise.race([rec.recogDone, sleep(3000)]);
+      if (heardText(rec).trim()) { text = heardText(rec); engine = "browser"; }
+    }
+  }
+  const m = matchSentence(rec.item.example, text || "");
   if (!m.heard.length) {
     const spoke = rec.vad && rec.vadSpoke;
     return {
-      engine: "browser", score: 0, problems: new Set(), problemWords: [], noSpeech: true,
+      engine, score: 0, problems: new Set(), problemWords: [], noSpeech: true,
       message: spoke
-        ? "录到了声音，但浏览器没识别出文字（单个短词时常这样）。这次不记成绩，再说一次，可以稍微慢一点、清楚一点。"
+        ? "录到了声音，但没识别出文字。这次不记成绩，再说一次，可以稍微慢一点、清楚一点。"
         : "没听到声音，再试一次。这次不记成绩。",
     };
   }
   const score = Math.round((m.said.size / m.n) * 100);
   const problemUnits = new Set([...Array(m.n).keys()].filter((i) => !m.said.has(i)));
   return {
-    engine: "browser",
+    engine,
     score,
     ...mapUnitProblems(rec.item.example, problemUnits),
-    message: "简易评分：只判断每个词有没有被听懂，还不评语调（v0.3 加上）。",
+    message: engine === "openai"
+      ? "看每个词有没有说到，语调和音素细节在 v0.3 加入。红色的词点一下可以单独听。"
+      : "简易评分（浏览器识别）：只判断每个词有没有被听懂，还不评语调。",
   };
 }
 
@@ -1463,6 +1508,8 @@ function showResult(item, r) {
 
 /* ---------- finishing a round ---------- */
 
+const TAIL_WORDS = 4;   // problem words practised after a round of sentences
+
 async function finishSession(completed) {
   const s = state.session;
   if (!s) return;
@@ -1476,7 +1523,34 @@ async function finishSession(completed) {
       renderStreak(r.streak);
       for (const a of r.achievements) { s.badges.push(a); setTimeout(() => popBadge(a), 900); }
     } catch (e) { toast(e.message); }
+    // a minute on the top problem words, then the summary of both
+    if (await startTailDrill(s)) return;
   }
+  // the short word drill after a round: show the round's summary with it
+  if (s.tail && state.afterDrill) {
+    const round = state.afterDrill;
+    state.afterDrill = null;
+    round.tailWords = { done: s.done.size, passed: s.passed.size, total: s.main };
+    return showSummary(round, true);
+  }
+  return showSummary(s, completed);
+}
+
+async function startTailDrill(round) {
+  let words = [];
+  try {
+    const p = await api("/api/progress");
+    words = p.problem_words.map((w) => w.word).slice(0, TAIL_WORDS);
+  } catch { /* no drill then */ }
+  if (!words.length) return false;
+  state.afterDrill = round;
+  toast(`顺手练 ${words.length} 个问题词，大约 1 分钟`, 3000);
+  await sleep(600);
+  startSession({ mode: "drill", tail: true, queue: words.map((w) => ({ id: "w:" + w, word: w, kind: "drill" })), pos: 0 });
+  return true;
+}
+
+async function showSummary(s, completed) {
   let sum = null;
   try { sum = await api("/api/summary"); await loadToday(); } catch (e) { toast(e.message); }
   renderSummary(s, sum);
@@ -1492,21 +1566,25 @@ function renderSummary(s, sum) {
     ? state.sections.find((x) => x.number > s.section) : null;
   let title = "先练到这里";
   if (s.completed) {
-    if (s.mode === "today") title = "今天的练习完成了 🎉";
+    if (s.mode === "today") title = s.wasDone ? "这一组练完了 🎉" : "今天的任务完成了 🎉";
     else if (s.mode === "free") title = `第 ${s.section} 节练完了 🎉`;
+    else if (s.mode === "list") title = "这几句练完了";
     else title = "问题词练完了 🎉";
   }
   $("sum-title").textContent = title;
   const mins = Math.max(1, Math.round((Date.now() - s.started) / 60000));
-  $("sum-sub").textContent = s.done.size
-    ? `这一组用了大约 ${mins} 分钟。` : "这一组还没有录音。";
+  $("sum-sub").textContent = (s.done.size
+    ? `这一组用了大约 ${mins} 分钟。` : "这一组还没有录音。") +
+    (s.mode === "today" && sum && sum.stuck
+      ? ` 另外有 ${sum.stuck} 句最近总卡，已经放慢出现的频率，可以到进度页单独看看。` : "");
 
   const streakN = sum ? sum.streak : 0;
   const unit = s.mode === "drill" ? "个" : "句";
+  const tw = s.tailWords;
   $("sum-stats").innerHTML = [
     ["练了", `${s.done.size} ${unit}`],
     [s.mode === "drill" ? "过关" : "达标", `${s.passed.size} ${unit}`],
-    ["最多连续一次过", `${s.bestCombo} 句`],
+    tw ? ["问题词", `过了 ${tw.passed} / ${tw.total}`] : ["最多连续一次过", `${s.bestCombo} 句`],
     ["连续", `${streakN} 天 🔥`],
   ].map(([k, v]) => `<div class="stat"><span>${k}</span><b>${v}</b></div>`).join("");
 
@@ -1551,8 +1629,12 @@ function renderSummary(s, sum) {
   } else if (s.mode === "today" && !s.completed) {
     primary.textContent = "接着练";
     primary.onclick = async () => { await loadToday(); startToday(); };
+  } else if (state.today && state.today.queue.length) {
+    // short rounds: the next one is ready
+    primary.textContent = `再来一组（${state.today.queue.length} 句）`;
+    primary.onclick = startToday;
   } else if (state.today && state.today.new_left) {
-    primary.textContent = "再来一组（+8 新句）";
+    primary.textContent = `再来一组（+${state.today.new_per_day} 新句）`;
     primary.onclick = moreRound;
   } else {
     primary.textContent = "回顾进度";
@@ -1579,6 +1661,7 @@ async function renderProgress() {
 
   renderLegend($("legend2"));
   renderMap($("progress-map"));
+  api("/api/trend").then((r) => { state.trend = r.days; renderTrend(r.days); }).catch(() => {});
 
   $("section-bars").innerHTML = p.sections.map((s) => {
     const smooth = s.stages[2] + s.stages[3] + s.stages[4];
@@ -1595,12 +1678,112 @@ async function renderProgress() {
   $("badges").innerHTML = p.achievements.map(badgeHtml).join("") +
     (locked ? `<div class="badge locked"><span>🔒</span><b>还有 ${locked} 个</b><small>练下去就知道是什么</small></div>` : "");
 
+  state.stuck = p.stuck;
+  $("stuck-block").hidden = !p.stuck.length;
+  $("stuck").innerHTML = p.stuck.map((x) => `<button class="stuck-row" data-id="${x.id}">
+      <span class="stuck-text">${escapeHtml(x.example)}</span>
+      <small>没过 ${x.fail_days} 天 · 最好 ${x.best} 分 · 下次 ${shortDate(x.next_day)}</small>
+    </button>`).join("");
   state.problemWords = p.problem_words.map((w) => w.word);
   $("btn-drill-all").hidden = !p.problem_words.length;
   const words = $("problem-words");
   words.innerHTML = p.problem_words.length
     ? p.problem_words.map((w) => `<button class="word" data-word="${escapeHtml(w.word)}">${escapeHtml(w.word)} <small>${w.count}</small></button>`).join("")
     : `<p class="hint">现在没有问题词。</p>`;
+}
+
+/* ---------- 30-day trend (two small charts, one measure each) ---------- */
+
+const CH = { w: 600, h: 170, l: 40, r: 70, t: 14, b: 30 };
+
+function chartFrame(days, yMax, ticks) {
+  const iw = CH.w - CH.l - CH.r, ih = CH.h - CH.t - CH.b;
+  const x = (i) => CH.l + (iw * (i + 0.5)) / days.length;
+  const y = (v) => CH.t + ih - (ih * v) / (yMax || 1);
+  const grid = ticks.map((v) => `<line class="grid" x1="${CH.l}" x2="${CH.w - CH.r}" y1="${y(v)}" y2="${y(v)}"/>` +
+    `<text class="tick" x="${CH.l - 8}" y="${y(v) + 5}" text-anchor="end">${v}</text>`).join("");
+  const label = (i, anchor) => `<text class="tick" x="${x(i)}" y="${CH.h - 6}" text-anchor="${anchor}">${shortDate(days[i].day)}</text>`;
+  const xLabels = label(0, "start") + label(Math.floor(days.length / 2), "middle") + label(days.length - 1, "end");
+  return { x, y, iw, ih, grid, xLabels, step: iw / days.length };
+}
+
+function niceMax(v) {
+  if (v <= 5) return 5;
+  const p = Math.pow(10, Math.floor(Math.log10(v)));
+  for (const m of [1, 2, 2.5, 5, 10]) if (m * p >= v) return m * p;
+  return 10 * p;
+}
+
+function renderTrend(days) {
+  // cumulative sentences said smoothly: one line
+  const sMax = niceMax(Math.max(1, ...days.map((d) => d.smooth)));
+  const f = chartFrame(days, sMax, sMax % 2 ? [0, sMax] : [0, sMax / 2, sMax]);
+  const pts = days.map((d, i) => `${f.x(i)},${f.y(d.smooth)}`).join(" ");
+  const last = days[days.length - 1];
+  $("chart-smooth").innerHTML = `<svg viewBox="0 0 ${CH.w} ${CH.h}" role="img" aria-label="说顺的句子累计，最近 30 天，现在 ${last.smooth} 句">
+    ${f.grid}${f.xLabels}
+    <polyline class="line" points="${pts}"/>
+    <line class="cross" id="cross-smooth" y1="${CH.t}" y2="${CH.h - CH.b}" visibility="hidden"/>
+    <circle class="dot" cx="${f.x(days.length - 1)}" cy="${f.y(last.smooth)}" r="4"/>
+    <text class="end" x="${f.x(days.length - 1) + 10}" y="${f.y(last.smooth) + 6}">${last.smooth}</text>
+    ${hitAreas(days, f, "smooth")}
+  </svg>`;
+
+  // daily average score: bars on practice days, a dashed line at the pass mark
+  const g = chartFrame(days, 100, [0, 50, 100]);
+  const w = Math.max(2, g.step - 2), r = Math.min(4, w / 2), base = g.y(0);
+  const bars = days.map((d, i) => {
+    if (d.avg === null) return "";
+    const x0 = g.x(i) - w / 2, top = g.y(d.avg);
+    return `<path class="bar" d="M${x0},${base} V${top + r} Q${x0},${top} ${x0 + r},${top} H${x0 + w - r} Q${x0 + w},${top} ${x0 + w},${top + r} V${base} Z"/>`;
+  }).join("");
+  const pass = g.y(state.passScore);
+  $("chart-avg").innerHTML = `<svg viewBox="0 0 ${CH.w} ${CH.h}" role="img" aria-label="最近 30 天每天的平均分">
+    ${g.grid}${g.xLabels}${bars}
+    <line class="pass" x1="${CH.l}" x2="${CH.w - CH.r}" y1="${pass}" y2="${pass}"/>
+    <text class="tick" x="${CH.w - CH.r + 6}" y="${pass + 5}">达标 ${state.passScore}</text>
+    ${hitAreas(days, g, "avg")}
+  </svg>`;
+
+  $("trend-table").innerHTML = `<tr><th>日期</th><th>说顺（累计）</th><th>录音次数</th><th>平均分</th></tr>` +
+    days.filter((d) => d.attempts).reverse().map((d) =>
+      `<tr><td>${shortDate(d.day)}</td><td>${d.smooth}</td><td>${d.attempts}</td><td>${d.avg}</td></tr>`).join("");
+}
+
+/* Invisible full-height columns, one a day, that drive the tooltip. */
+function hitAreas(days, f, kind) {
+  return days.map((d, i) => `<rect class="hit" data-kind="${kind}" data-i="${i}" x="${f.x(i) - f.step / 2}" y="${CH.t}" width="${f.step}" height="${CH.h - CH.t - CH.b}"/>`).join("");
+}
+
+function wireTrendHover() {
+  const tip = document.createElement("div");
+  tip.className = "chart-tip";
+  tip.hidden = true;
+  document.body.appendChild(tip);
+  for (const id of ["chart-smooth", "chart-avg"]) {
+    const box = $(id);
+    box.addEventListener("mousemove", (e) => {
+      const h = e.target.closest(".hit");
+      if (!h || !state.trend) { tip.hidden = true; return; }
+      const d = state.trend[Number(h.dataset.i)];
+      tip.textContent = h.dataset.kind === "smooth"
+        ? `${shortDate(d.day)} · 说顺 ${d.smooth} 句`
+        : d.attempts ? `${shortDate(d.day)} · 平均 ${d.avg} 分 · 录了 ${d.attempts} 次` : `${shortDate(d.day)} · 没练`;
+      tip.hidden = false;
+      tip.style.left = `${e.clientX + 12}px`;
+      tip.style.top = `${e.clientY - 34}px`;
+      const cross = box.querySelector(".cross");
+      if (cross) {
+        const cx = Number(h.getAttribute("x")) + Number(h.getAttribute("width")) / 2;
+        cross.setAttribute("x1", cx); cross.setAttribute("x2", cx); cross.setAttribute("visibility", "visible");
+      }
+    });
+    box.addEventListener("mouseleave", () => {
+      tip.hidden = true;
+      const cross = box.querySelector(".cross");
+      if (cross) cross.setAttribute("visibility", "hidden");
+    });
+  }
 }
 
 /* ---------- views & wiring ---------- */
@@ -1617,7 +1800,7 @@ function switchView(name) {
 
 async function leavePractice() {
   if (state.recording) await stopRecording();
-  if (state.session && state.session.done.size) await finishSession(false);
+  if (state.session && (state.session.done.size || state.session.tail)) await finishSession(false);
   else switchView("home");
 }
 
@@ -1655,6 +1838,10 @@ function wire() {
     const b = e.target.closest(".word"); if (b) startDrill(b.dataset.word);
   });
   $("btn-drill-all").addEventListener("click", () => startDrill((state.problemWords || [])[0]));
+  $("stuck").addEventListener("click", (e) => {
+    const b = e.target.closest(".stuck-row");
+    if (b) startList((state.stuck || []).map((x) => x.id), b.dataset.id, "总卡的句子");
+  });
   $("btn-drill-say").addEventListener("click", () => { const it = current(); if (it && it.isWord) { cancelAuto(); speak(it.word, "word"); } });
   $("contexts").addEventListener("click", (e) => {
     const c = e.target.closest(".context");
@@ -1667,8 +1854,9 @@ function wire() {
     if (m) { const it = state.byId.get(m.dataset.model); if (it) speak(it.example); }
   });
   $("btn-sum-home").addEventListener("click", () => switchView("home"));
+  wireTrendHover();
   $("set-new").addEventListener("change", (e) => changePlan("newPerDay", e.target.value));
-  $("set-reviews").addEventListener("change", (e) => changePlan("reviewsPerRound", e.target.value));
+  $("set-size").addEventListener("change", (e) => changePlan("roundSize", e.target.value));
 
   $("btn-auto").addEventListener("click", () => setAuto(!state.auto));
   $("btn-exit").addEventListener("click", leavePractice);
@@ -1755,6 +1943,7 @@ async function init() {
     state.tts = data.tts;
     state.ttsVersion = data.tts_version;
     state.translation = !!data.translation;
+    state.stt = data.stt || "browser";
   } catch (e) {
     toast("题库加载失败：" + e.message, 5000);
     return;
@@ -1765,8 +1954,10 @@ async function init() {
     eng.textContent = "Azure 评分";
     eng.title = "发音评分来自 Azure 发音评估";
   } else {
-    eng.textContent = "简易评分";
-    eng.title = "没有配置 Azure：用浏览器语音识别判断每个词有没有被听懂，还不评语调";
+    eng.textContent = state.stt === "openai" ? "OpenAI 识别评分" : "简易评分";
+    eng.title = state.stt === "openai"
+      ? "录音交给 OpenAI 识别成文字，再看每个词有没有说到；识别不了时退回浏览器识别"
+      : "没有配置 OpenAI 或 Azure：用浏览器语音识别判断每个词有没有被听懂，还不评语调";
   }
   const voiceNames = { azure: "Azure 自然语音", openai: "OpenAI 自然语音" };
   eng.textContent += state.tts ? ` · ${voiceNames[state.tts]}` : " · 浏览器语音";
