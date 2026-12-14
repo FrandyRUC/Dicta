@@ -278,3 +278,8 @@ h2 { font-size: 16px; margin: 32px 0 12px; }
 
 .plan-settings { display: flex; gap: 18px; justify-content: center; flex-wrap: wrap; margin-top: 14px; font-size: 13px; color: var(--muted); }
 .plan-settings select { font: inherit; font-size: 13px; border: 1px solid var(--line); border-radius: 8px; padding: 2px 4px; background: var(--card); margin-left: 4px; }
+
+.retry-count { font-size: 12px; color: var(--muted); margin-left: 4px; }
+.retry-count.on { color: var(--ok); font-weight: 600; }
+.run-progress i.retry { background: var(--s2); }
+.counter { white-space: nowrap; }

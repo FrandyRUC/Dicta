@@ -65,27 +65,49 @@ function lcsMatch(a, b) {
   return pairs;
 }
 
-/* The sentence's units, each marked technical or not. */
+/* The sentence's units, each marked technical or not, and the index of the
+   written word it comes from. */
 function sentenceUnits(sentence) {
   const out = [];
-  for (const tok of tokens(sentence)) {
+  tokens(sentence).forEach((tok, w) => {
     const tech = isTechnical(tok);
-    for (const u of tokenUnits(tok)) out.push({ u, tech });
-  }
+    for (const u of tokenUnits(tok)) out.push({ u, tech, w, hyphen: tok.includes("-") });
+  });
   return out;
 }
 
-/* Join recogniser pieces that spell a technical unit: "deep fm" → "deepfm",
-   "m m o e" / "mmo e" → "mmoe". */
-function joinPieces(heard, techUnits) {
-  if (!techUnits.size) return heard;
+/* The recogniser often writes as one word what the sentence writes as two
+   ("multi-task" → "multitask", "multitasking"; "re-rank" → "rerank").
+   Split such a heard word back into the sentence's units. */
+function splitJoined(heard, target) {
+  const joined = new Map();   // heard spelling → units it stands for
+  for (let i = 0; i < target.length; i++) {
+    for (let len = 2; len <= 3 && i + len <= target.length; len++) {
+      const win = target.slice(i, i + len);
+      const parts = win.map((x) => x.u);
+      const c = parts.join("");
+      joined.set(c, parts);
+      // within one hyphenated word, a stray -ing or -ed is the recogniser's
+      if (win.every((x) => x.w === win[0].w && x.hyphen)) {
+        for (const suffix of ["ing", "ed"]) if (!joined.has(c + suffix)) joined.set(c + suffix, parts);
+      }
+    }
+  }
+  return heard.flatMap((h) => joined.get(h) || [h]);
+}
+
+/* Join recogniser pieces that spell a unit of the sentence: "deep fm" →
+   "deepfm", "m m o e" / "mmo e" → "mmoe", "data set" → "dataset". Only for
+   terms and longer words, so short words are not glued together by chance. */
+function joinPieces(heard, joinable) {
+  if (!joinable.size) return heard;
   const out = [];
   let i = 0;
   while (i < heard.length) {
     let joined = false;
     for (let len = Math.min(5, heard.length - i); len >= 2; len--) {
       const s = heard.slice(i, i + len).join("");
-      if (techUnits.has(s)) { out.push(s); i += len; joined = true; break; }
+      if (joinable.has(s)) { out.push(s); i += len; joined = true; break; }
     }
     if (!joined) out.push(heard[i++]);
   }
@@ -98,8 +120,8 @@ function joinPieces(heard, techUnits) {
 function matchSentence(sentence, heardText) {
   const target = sentenceUnits(sentence);
   const t = target.map((x) => x.u);
-  const techUnits = new Set(target.filter((x) => x.tech).map((x) => x.u));
-  const heard = joinPieces(units(heardText), techUnits);
+  const joinable = new Set(target.filter((x) => x.tech || x.u.length >= 6).map((x) => x.u));
+  const heard = joinPieces(splitJoined(units(heardText), target), joinable);
   const pairs = lcsMatch(t, heard);
   const said = new Set(pairs.keys());
   const lenient = new Set();

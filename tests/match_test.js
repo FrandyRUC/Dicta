@@ -50,6 +50,23 @@ check("reaching the end with a term as the last word", () => {
   assert.ok(!reachedEnd(s, "for multi task"));
 });
 
+check("hyphenated words written as one word by the recogniser", () => {
+  const s = "For multi-task learning we use MMoE.";
+  for (const h of ["for multitask learning we use mmoe", "for multitasking learning we use mmoe",
+                   "for multi task learning we use mmoe", "for multi-task learning we use mmoe"]) {
+    assert.deepStrictEqual(missing(s, h), [], h);
+  }
+  assert.strictEqual(score("We re-rank the candidates.", "we rerank the candidates"), 100);
+  assert.deepStrictEqual(missing(s, "for learning we use mmoe"), ["multi", "task"]);   // really skipped
+});
+
+check("one word written as two by the recogniser", () => {
+  assert.strictEqual(score("We built a new dataset.", "we built a new data set"), 100);
+  assert.strictEqual(score("Check the user embeddings.", "check the user embed dings"), 100);
+  // short words are not glued together by chance
+  assert.deepStrictEqual(missing("It is an issue.", "it is a n issue"), ["an"]);
+});
+
 check("a single term in word drill", () => {
   assert.strictEqual(score("DeepFM", "deep FM"), 100);
   assert.strictEqual(score("DeepFM", ""), 0);
