@@ -90,11 +90,34 @@ function norm(word) {
   return word.toLowerCase().replace(/’/g, "'");
 }
 
-// compare units: split hyphenated words so "trade-off" matches "trade off"
-function units(text) {
+/* Contractions written out, so "I'd" and "I would" compare equal: the browser
+   recogniser writes them either way. */
+const CONTRACTIONS = {
+  "i'd": "i would", "i'm": "i am", "i've": "i have", "i'll": "i will",
+  "we're": "we are", "we've": "we have", "we'd": "we would", "we'll": "we will",
+  "you're": "you are", "they're": "they are", "it's": "it is", "that's": "that is",
+  "there's": "there is", "here's": "here is", "what's": "what is", "let's": "let us",
+  "don't": "do not", "doesn't": "does not", "didn't": "did not", "isn't": "is not",
+  "aren't": "are not", "wasn't": "was not", "can't": "can not", "cannot": "can not",
+  "won't": "will not", "shouldn't": "should not", "wouldn't": "would not",
+};
+
+/* One written word → the units compared when scoring. Hyphens split
+   ("trade-off" = "trade off"), contractions are written out, and a possessive
+   or plural s is dropped ("group's" = "groups" = "group"). */
+function tokenUnits(word) {
+  const w = norm(word);
   const out = [];
-  for (const w of tokens(text)) for (const p of norm(w).split("-")) if (p) out.push(p);
+  for (const part of (CONTRACTIONS[w] || w).split(/[-\s]+/)) {
+    let u = part.replace(/'s$/, "").replace(/'/g, "");
+    if (u.length > 3 && u.endsWith("s") && !u.endsWith("ss")) u = u.slice(0, -1);
+    if (u) out.push(u);
+  }
   return out;
+}
+
+function units(text) {
+  return tokens(text).flatMap(tokenUnits);
 }
 
 function stem(word) {
@@ -214,6 +237,7 @@ function togglePlay() {
   const item = current();
   if (!item || state.recording) return;
   cancelAuto();
+  if (item.isWord) { speak(item.word, "word"); return; }
   const p = state.playing;
   if (p && p.kind === "sentence" && p.text === item.example) {
     if (state.audio) {
@@ -318,8 +342,9 @@ function prefetch() {
   const texts = [];
   for (const d of [0, 1]) {
     const q = s.queue[s.pos + d];
-    const item = q && state.byId.get(q.id);
+    const item = q && (q.word ? null : state.byId.get(q.id));
     if (item) texts.push(item.example);
+    else if (q && q.word) texts.push(q.word);
   }
   warm(texts);
 }
@@ -369,15 +394,15 @@ const fx = {
 
 /* ---------- celebrations ---------- */
 
+/* Shown next to the score, below the controls, so it never covers the sentence
+   and the words marked red in it. */
 function celebrate(text, big = false) {
-  const el = $("celebrate");
+  const el = $("result-badge");
   el.textContent = text;
-  el.className = "celebrate" + (big ? " big" : "");
+  el.className = "result-badge" + (big ? " big" : "");
   el.hidden = false;
   void el.offsetWidth;          // restart the animation
   el.classList.add("show");
-  clearTimeout(celebrate.t);
-  celebrate.t = setTimeout(() => { el.hidden = true; }, big ? 2200 : 1400);
   if (big) confetti();
 }
 
@@ -386,12 +411,15 @@ function confetti() {
   const ctx = c.getContext("2d");
   c.width = innerWidth; c.height = innerHeight;
   const colors = ["#e8b931", "#0f6b5c", "#f3dfa2", "#d4900f", "#7cc4b2", "#c2410c"];
-  const parts = Array.from({ length: 140 }, () => ({
-    x: innerWidth / 2 + (Math.random() - 0.5) * 200, y: innerHeight * 0.35,
-    vx: (Math.random() - 0.5) * 14, vy: -Math.random() * 14 - 4,
+  const parts = Array.from({ length: 140 }, (_, i) => {
+    const left = i % 2 === 0;
+    return {
+    x: left ? -10 : innerWidth + 10, y: innerHeight * (0.75 + Math.random() * 0.2),
+    vx: (left ? 1 : -1) * (4 + Math.random() * 8), vy: -Math.random() * 12 - 6,
     r: 4 + Math.random() * 5, a: Math.random() * Math.PI, va: (Math.random() - 0.5) * 0.3,
     c: colors[Math.floor(Math.random() * colors.length)],
-  }));
+    };
+  });
   const t0 = performance.now();
   c.hidden = false;
   (function frame(t) {
@@ -522,10 +550,23 @@ function startFree(sectionNumber, startId) {
   startSession({ mode: "free", section: sectionNumber, queue, pos });
 }
 
-function startWord(word) {
-  const queue = state.items.filter((i) => units(i.example).includes(word)).map((i) => ({ id: i.id, kind: "free" }));
+/* Drill problem words one at a time, from `fromWord` down the list. */
+function startDrill(fromWord) {
+  const words = state.problemWords || [];
+  const at = Math.max(0, words.indexOf(fromWord));
+  const queue = words.slice(at).map((w) => ({ id: "w:" + w, word: w, kind: "drill" }));
   if (!queue.length) return;
-  startSession({ mode: "word", word, queue, pos: 0 });
+  startSession({ mode: "drill", queue, pos: 0, reps: new Map() });
+}
+
+/* A problem word dressed as a practice item, with the sentences it comes from. */
+const wordItems = new Map();
+function wordItem(word) {
+  if (!wordItems.has(word)) {
+    const contexts = state.items.filter((i) => tokens(i.example).some((tok) => norm(tok) === word));
+    wordItems.set(word, { id: "w:" + word, isWord: true, word, example: word, expression: word, contexts });
+  }
+  return wordItems.get(word);
 }
 
 function startSession(s) {
@@ -550,7 +591,8 @@ function current() {
   const s = state.session;
   if (!s) return null;
   const q = s.queue[s.pos];
-  return q ? state.byId.get(q.id) : null;
+  if (!q) return null;
+  return q.word ? wordItem(q.word) : state.byId.get(q.id);
 }
 
 function currentKind() {
@@ -584,7 +626,7 @@ function renderRunbar() {
   if (s.mode === "free") {
     const sec = state.sections.find((x) => x.number === s.section);
     label = `自由练习 · 第 ${s.section} 节${sec ? " " + sec.title.split(" — ")[0] : ""}`;
-  } else if (s.mode === "word") label = `问题词 “${s.word}”`;
+  } else if (s.mode === "drill") label = "问题词单练";
   $("run-label").textContent = label;
   renderAutoButton();
 }
@@ -617,6 +659,9 @@ function renderCard() {
   renderRunbar();
   renderCombo();
   if (!item) return;
+  $("card").classList.toggle("word-mode", !!item.isWord);
+  $("word-card").hidden = !item.isWord;
+  if (item.isWord) { renderWordCard(item); return; }
   const kind = currentKind();
   const k = $("kind");
   k.textContent = KIND_LABEL[kind] || "";
@@ -661,6 +706,32 @@ function renderZhSentence(item) {
     if (current() !== item) return;
     el.textContent = zh || "这句的翻译没生成出来，换一句再回来会重试。";
   });
+}
+
+function renderWordCard(item) {
+  const k = $("kind");
+  k.textContent = "问题词";
+  k.dataset.kind = "drill";
+  const s = state.session;
+  $("section-label").textContent = `${s.pos + 1} / ${s.queue.length}`;
+  $("drill-word").textContent = item.word;
+  if (s.reps) s.reps.set(item.word, 0);
+  renderReps(item);
+  const re = new RegExp(`(^|[^A-Za-z0-9'’-])(${item.word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})(?=[^A-Za-z0-9'’-]|$)`, "gi");
+  $("contexts").innerHTML = item.contexts.length
+    ? `<p class="hint">出现在这些句子里（点一句听整句）：</p>` + item.contexts.slice(0, 3).map((c) =>
+        `<p class="context" data-id="${c.id}">${escapeHtml(c.example.replace(re, "$1\u0001$2\u0002"))
+          .replace(/\u0001/g, "<b>").replace(/\u0002/g, "</b>")}</p>`).join("")
+    : "";
+  setAutoState(state.auto ? "" : "手动模式：空格听，R 录音，→ 下一个");
+  prefetch();
+}
+
+function renderReps(item) {
+  const s = state.session;
+  const n = (s && s.reps && s.reps.get(item.word)) || 0;
+  $("reps").innerHTML = `连续说对 2 次过关 <span class="dots">${[0, 1].map((i) =>
+    `<i class="${i < n ? "on" : ""}"></i>`).join("")}</span>`;
 }
 
 function renderZh() {
@@ -764,7 +835,7 @@ async function autoRun() {
   if (!item || state.recording) return;
   state.idleReason = null;
   setAutoState("🔊 先听标准发音", "listen");
-  const ended = await speak(item.example);
+  const ended = await speak(item.example, item.isWord ? "word" : "sentence");
   if (gen !== state.autoGen || !state.auto || !ended) return;
   await sleep(250);
   if (gen !== state.autoGen || !state.auto) return;
@@ -797,7 +868,7 @@ function resume() {
   if (state.recording) return;
   const r = $("result");
   if (!r.hidden && state.lastPassed) { go(1); return; }
-  if (state.auto) autoRun(); else speak(current().example);
+  if (state.auto) autoRun(); else speak(current().example, current().isWord ? "word" : "sentence");
 }
 
 /* ---------- recording ---------- */
@@ -973,6 +1044,7 @@ function playMine() {
 /* ---------- after a score: save, celebrate, move on ---------- */
 
 async function afterScore(rec, result, blob) {
+  if (rec.item.isWord) return afterWordScore(rec, result);
   const s = state.session;
   const item = rec.item;
   const passed = result.score >= state.passScore;
@@ -1028,9 +1100,12 @@ async function afterScore(rec, result, blob) {
     celebrate(`升级 ${stageLabel(saved.item.stage)}`, big);
     pause = big ? 2200 : 1400;
   } else if (passed) {
-    if (s && s.combo >= 2) { fx.combo(s.combo); celebrate(`一次过 ×${s.combo}`); }
+    if (s && s.combo >= 2) fx.combo(s.combo);   // the combo chip on the card bumps
     else fx.pass();
   }
+  // passed with words marked red: leave time to see which ones
+  const redWords = passed && result.problems && result.problems.size > 0;
+  if (redWords) pause = Math.max(pause, 2500);
   if (saved && saved.achievements.length) {
     for (const a of saved.achievements) { if (s) s.badges.push(a); setTimeout(() => popBadge(a), 600); }
     pause += 500;
@@ -1046,7 +1121,7 @@ async function afterScore(rec, result, blob) {
     return;
   }
   if (passed) {
-    setAutoState("达标 ✓ 马上下一句", "pass");
+    setAutoState(redWords ? "达标 ✓ 红色的词还可以更准，点一下单独听" : "达标 ✓ 马上下一句", "pass");
     autoLater(() => go(1), pause);
   } else if (state.visitTries < 2) {
     setAutoState("再听一遍，再读一次", "again");
@@ -1058,13 +1133,53 @@ async function afterScore(rec, result, blob) {
   }
 }
 
+/* One try at a single word: two correct in a row clears it. */
+async function afterWordScore(rec, result) {
+  const s = state.session;
+  const word = rec.item.word;
+  const passed = result.score >= state.passScore;
+  state.lastPassed = false;
+  state.visitTries++;
+  const reps = passed ? (s.reps.get(word) || 0) + 1 : 0;
+  s.reps.set(word, reps);
+  const cleared = reps >= 2;
+  s.done.add(rec.item.id);
+  api("/api/word-attempts", {
+    method: "POST",
+    body: JSON.stringify({ word, score: result.score, cleared }),
+  }).catch((e) => toast("没保存上：" + e.message));
+  if (current() === rec.item) renderReps(rec.item);
+  if (cleared) { s.passed.add(rec.item.id); state.lastPassed = true; fx.stageUp(); celebrate("过关 ✓"); }
+  else if (passed) fx.pass();
+
+  if (rec.gen !== state.autoGen || !state.auto) {
+    setAutoState(cleared ? "过关 ✓ 按 → 下一个" : passed ? "说对了，再说一次就过关（空格听，R 录音）" : "再听一遍、再说一次（空格听，R 录音）");
+    return;
+  }
+  if (cleared) {
+    setAutoState("过关 ✓ 下一个词", "pass");
+    autoLater(() => go(1), 1100);
+  } else if (passed) {
+    setAutoState("说对了，再来一次就过关", "pass");
+    autoLater(autoRun, 800);
+  } else if (state.visitTries < 4) {
+    setAutoState("再听一遍，再说一次", "again");
+    autoLater(autoRun, 1000);
+  } else {
+    requeue(rec.item.id);
+    setAutoState("先放过，过几个词再回来", "again");
+    autoLater(() => go(1), 1200);
+  }
+}
+
 /* Put a sentence back a few places later, once per session. */
 function requeue(id) {
   const s = state.session;
   if (!s || s.requeued.has(id)) return;
   s.requeued.add(id);
   const at = Math.min(s.pos + 4, s.queue.length);
-  s.queue.splice(at, 0, { id, kind: "again" });
+  const orig = s.queue.find((q) => q.id === id) || { id };
+  s.queue.splice(at, 0, { ...orig, kind: orig.word ? "drill" : "again" });
   renderRunbar();
 }
 
@@ -1124,8 +1239,7 @@ function mapUnitProblems(example, problemUnits) {
   const words = new Set();
   let u = 0;
   tokens(example).forEach((tok, wi) => {
-    for (const p of norm(tok).split("-")) {
-      if (!p) continue;
+    for (const _ of tokenUnits(tok)) {
       if (problemUnits.has(u)) { problems.add(wi); words.add(norm(tok)); }
       u++;
     }
@@ -1212,12 +1326,16 @@ async function assessAzure(blob, item) {
 
   const target = units(item.example);
   const assessed = words.filter((w) => (w.PronunciationAssessment || {}).ErrorType !== "Insertion");
-  const azUnits = assessed.map((w) => norm(w.Word).replace(/[^a-z0-9']/g, ""));
+  // compared the same way as the browser path; owner[k] = the Azure word unit k came from
+  const azUnits = [], owner = [];
+  assessed.forEach((w, k) => {
+    for (const u of tokenUnits(w.Word.replace(/[^A-Za-z0-9'’\-]/g, ""))) { azUnits.push(u); owner.push(k); }
+  });
   const problemUnits = new Set();
   const pairs = lcsMatch(target, azUnits);
   for (let ti = 0; ti < target.length; ti++) {
     if (!pairs.has(ti)) { problemUnits.add(ti); continue; }
-    const pa2 = assessed[pairs.get(ti)].PronunciationAssessment || {};
+    const pa2 = assessed[owner[pairs.get(ti)]].PronunciationAssessment || {};
     const bad = (pa2.ErrorType && pa2.ErrorType !== "None") || (pa2.AccuracyScore ?? 100) < 60;
     if (bad) problemUnits.add(ti);
   }
@@ -1245,6 +1363,7 @@ function band(score) {
 
 function hideResult() {
   $("result").hidden = true;
+  $("result-badge").hidden = true;
   state.lastPassed = false;
 }
 
@@ -1312,7 +1431,7 @@ function renderSummary(s, sum) {
   if (s.completed) {
     if (s.mode === "today") title = "今天的练习完成了 🎉";
     else if (s.mode === "free") title = `第 ${s.section} 节练完了 🎉`;
-    else title = `“${s.word}” 这一组练完了`;
+    else title = "问题词练完了 🎉";
   }
   $("sum-title").textContent = title;
   const mins = Math.max(1, Math.round((Date.now() - s.started) / 60000));
@@ -1320,15 +1439,16 @@ function renderSummary(s, sum) {
     ? `这一组用了大约 ${mins} 分钟。` : "这一组还没有录音。";
 
   const streakN = sum ? sum.streak : 0;
+  const unit = s.mode === "drill" ? "个" : "句";
   $("sum-stats").innerHTML = [
-    ["练了", `${s.done.size} 句`],
-    ["达标", `${s.passed.size} 句`],
+    ["练了", `${s.done.size} ${unit}`],
+    [s.mode === "drill" ? "过关" : "达标", `${s.passed.size} ${unit}`],
     ["最多连续一次过", `${s.bestCombo} 句`],
     ["连续", `${streakN} 天 🔥`],
   ].map(([k, v]) => `<div class="stat"><span>${k}</span><b>${v}</b></div>`).join("");
 
   // biggest improvement, with first and latest recording
-  const best = sum && sum.best;
+  const best = s.mode !== "drill" && sum && sum.best;
   const bestEl = $("sum-best");
   if (best) {
     const sameDay = best.first_day === state.today?.day;
@@ -1359,7 +1479,10 @@ function renderSummary(s, sum) {
   } else badges.hidden = true;
 
   const primary = $("btn-sum-primary");
-  if (s.mode === "free" && s.completed && nextSec) {
+  if (s.mode === "drill") {
+    primary.textContent = "回到进度";
+    primary.onclick = () => switchView("progress");
+  } else if (s.mode === "free" && s.completed && nextSec) {
     primary.textContent = `继续第 ${nextSec.number} 节`;
     primary.onclick = () => startFree(nextSec.number);
   } else if (s.mode === "today" && !s.completed) {
@@ -1409,10 +1532,12 @@ async function renderProgress() {
   $("badges").innerHTML = p.achievements.map(badgeHtml).join("") +
     (locked ? `<div class="badge locked"><span>🔒</span><b>还有 ${locked} 个</b><small>练下去就知道是什么</small></div>` : "");
 
+  state.problemWords = p.problem_words.map((w) => w.word);
+  $("btn-drill-all").hidden = !p.problem_words.length;
   const words = $("problem-words");
   words.innerHTML = p.problem_words.length
     ? p.problem_words.map((w) => `<button class="word" data-word="${escapeHtml(w.word)}">${escapeHtml(w.word)} <small>${w.count}</small></button>`).join("")
-    : `<p class="hint">还没有数据，先去练几句。</p>`;
+    : `<p class="hint">现在没有问题词。</p>`;
 }
 
 /* ---------- views & wiring ---------- */
@@ -1464,7 +1589,14 @@ function wire() {
     const b = e.target.closest(".secrow"); if (b) startFree(Number(b.dataset.section));
   });
   $("problem-words").addEventListener("click", (e) => {
-    const b = e.target.closest(".word"); if (b) startWord(b.dataset.word);
+    const b = e.target.closest(".word"); if (b) startDrill(b.dataset.word);
+  });
+  $("btn-drill-all").addEventListener("click", () => startDrill((state.problemWords || [])[0]));
+  $("btn-drill-say").addEventListener("click", () => { const it = current(); if (it && it.isWord) { cancelAuto(); speak(it.word, "word"); } });
+  $("contexts").addEventListener("click", (e) => {
+    const c = e.target.closest(".context");
+    const it = c && state.byId.get(c.dataset.id);
+    if (it) { cancelAuto(); speak(it.example); }
   });
   $("sum-best").addEventListener("click", (e) => {
     const r = e.target.closest("[data-rec]"); if (r) playRecording(r.dataset.rec);
