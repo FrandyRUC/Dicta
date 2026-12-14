@@ -634,7 +634,7 @@ function renderRunbar() {
   if (s.mode === "free") {
     const sec = state.sections.find((x) => x.number === s.section);
     label = `自由练习 · 第 ${s.section} 节${sec ? " " + sec.title.split(" — ")[0] : ""}`;
-  } else if (s.mode === "drill") label = "问题词单练";
+  } else if (s.mode === "drill") label = s.tail ? "顺手练几个问题词" : "问题词单练";
   $("run-label").textContent = label;
   renderAutoButton();
 }
@@ -1499,6 +1499,8 @@ function showResult(item, r) {
 
 /* ---------- finishing a round ---------- */
 
+const TAIL_WORDS = 4;   // problem words practised after a round of sentences
+
 async function finishSession(completed) {
   const s = state.session;
   if (!s) return;
@@ -1512,7 +1514,34 @@ async function finishSession(completed) {
       renderStreak(r.streak);
       for (const a of r.achievements) { s.badges.push(a); setTimeout(() => popBadge(a), 900); }
     } catch (e) { toast(e.message); }
+    // a minute on the top problem words, then the summary of both
+    if (await startTailDrill(s)) return;
   }
+  // the short word drill after a round: show the round's summary with it
+  if (s.tail && state.afterDrill) {
+    const round = state.afterDrill;
+    state.afterDrill = null;
+    round.tailWords = { done: s.done.size, passed: s.passed.size, total: s.main };
+    return showSummary(round, true);
+  }
+  return showSummary(s, completed);
+}
+
+async function startTailDrill(round) {
+  let words = [];
+  try {
+    const p = await api("/api/progress");
+    words = p.problem_words.map((w) => w.word).slice(0, TAIL_WORDS);
+  } catch { /* no drill then */ }
+  if (!words.length) return false;
+  state.afterDrill = round;
+  toast(`顺手练 ${words.length} 个问题词，大约 1 分钟`, 3000);
+  await sleep(600);
+  startSession({ mode: "drill", tail: true, queue: words.map((w) => ({ id: "w:" + w, word: w, kind: "drill" })), pos: 0 });
+  return true;
+}
+
+async function showSummary(s, completed) {
   let sum = null;
   try { sum = await api("/api/summary"); await loadToday(); } catch (e) { toast(e.message); }
   renderSummary(s, sum);
@@ -1539,10 +1568,11 @@ function renderSummary(s, sum) {
 
   const streakN = sum ? sum.streak : 0;
   const unit = s.mode === "drill" ? "个" : "句";
+  const tw = s.tailWords;
   $("sum-stats").innerHTML = [
     ["练了", `${s.done.size} ${unit}`],
     [s.mode === "drill" ? "过关" : "达标", `${s.passed.size} ${unit}`],
-    ["最多连续一次过", `${s.bestCombo} 句`],
+    tw ? ["问题词", `过了 ${tw.passed} / ${tw.total}`] : ["最多连续一次过", `${s.bestCombo} 句`],
     ["连续", `${streakN} 天 🔥`],
   ].map(([k, v]) => `<div class="stat"><span>${k}</span><b>${v}</b></div>`).join("");
 
@@ -1657,7 +1687,7 @@ function switchView(name) {
 
 async function leavePractice() {
   if (state.recording) await stopRecording();
-  if (state.session && state.session.done.size) await finishSession(false);
+  if (state.session && (state.session.done.size || state.session.tail)) await finishSession(false);
   else switchView("home");
 }
 
