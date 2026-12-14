@@ -563,6 +563,7 @@ function startSession(s) {
     combo: 0,
     bestCombo: 0,
     started: Date.now(),
+    main: s.queue.length,    // the round as planned; never changes
   };
   switchView("practice");
   renderCard();
@@ -591,6 +592,9 @@ function go(delta) {
   if (next < 0) return;
   if (next >= s.queue.length) { finishSession(true); return; }
   s.pos = next;
+  if (next === s.main && s.queue.length > s.main && delta > 0) {
+    toast(`这一组 ${s.main} 句练完了，最后把没过的 ${s.queue.length - s.main} 句再过一遍`, 3500);
+  }
   renderCard();
   maybeAuto();
 }
@@ -601,9 +605,20 @@ const KIND_LABEL = { review: "复习", new: "新学", weak: "回炉", again: "�
 
 function renderRunbar() {
   const s = state.session;
-  const n = s.queue.length;
-  $("counter").textContent = `${Math.min(s.pos + 1, n)} / ${n}`;
-  $("run-progress").style.width = `${(s.pos / n) * 100}%`;
+  const n = s.main;
+  const extra = s.queue.length - n;
+  const counter = $("counter");
+  if (s.pos < n) {
+    // the planned round: fixed total; sentences to retry are shown apart
+    counter.innerHTML = `${s.pos + 1} / ${n}` +
+      (extra ? ` <small class="retry-count">待再练 ${extra}</small>` : "");
+    $("run-progress").style.width = `${(s.pos / n) * 100}%`;
+    $("run-progress").classList.remove("retry");
+  } else {
+    counter.innerHTML = `${n} / ${n} <small class="retry-count on">再练 ${s.pos - n + 1}/${extra}</small>`;
+    $("run-progress").style.width = "100%";
+    $("run-progress").classList.add("retry");
+  }
   let label = "今日练习";
   if (s.mode === "free") {
     const sec = state.sections.find((x) => x.number === s.section);
@@ -695,7 +710,7 @@ function renderWordCard(item) {
   k.textContent = "问题词";
   k.dataset.kind = "drill";
   const s = state.session;
-  $("section-label").textContent = `${s.pos + 1} / ${s.queue.length}`;
+  $("section-label").textContent = s.pos < s.main ? `${s.pos + 1} / ${s.main}` : "再练一遍";
   $("drill-word").textContent = item.word;
   if (s.reps) s.reps.set(norm(item.word), 0);
   renderReps(item);
@@ -862,26 +877,29 @@ function setRecordButton(on) {
   b.textContent = on ? "■ 停止" : "● 录音";
 }
 
+/* Start order matters: the microphone and speech recognition are opened first,
+   and only once recognition is really listening does the start beep sound.
+   The beep is the cue to speak, so the first words are never lost to
+   recognition still starting up (it takes Chrome up to a second). */
 async function startRecording() {
-  if (state.recording || !current()) return;
+  if (state.recording || state.starting || !current()) return;
+  state.starting = true;
   cancelHover();
   stopSpeech();
   hideResult();
-  fx.recStart();            // before the mic opens, so the beep is not recorded
-  await sleep(180);
+  const gen = state.autoGen;
+  const item = current();
   let stream;
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
   } catch (e) {
+    state.starting = false;
     toast("拿不到麦克风权限：" + e.message, 4000);
     setAutoState("拿不到麦克风，检查浏览器权限后按回车继续", "idle");
     return;
   }
-  const rec = { stream, chunks: [], heard: [], recognition: null, item: current(), gen: state.autoGen, noSpeech: false };
-  rec.recorder = new MediaRecorder(stream);
-  rec.recorder.ondataavailable = (e) => { if (e.data.size) rec.chunks.push(e.data); };
-  rec.stopped = new Promise((resolve) => { rec.recorder.onstop = resolve; });
-  rec.recorder.start();
+  const rec = { stream, chunks: [], heard: [], recognition: null, item, gen, noSpeech: false, active: true };
+  setAutoState("准备中…", "busy");
 
   if (state.engine === "browser") {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -900,19 +918,38 @@ async function startRecording() {
         rec.interim = interim;
         if (rec.vad) rec.vad.setReachedEnd(reachedEnd(rec.item.example, heardText(rec)));
       };
+      const listening = new Promise((resolve) => { r.onaudiostart = resolve; });
       // Chrome ends recognition on its own after a pause; restart it while
       // still recording so words after the pause are heard too.
       rec.recogDone = new Promise((resolve) => {
         r.onend = () => {
-          if (state.recording === rec) { try { r.start(); return; } catch { /* fall through */ } }
+          if (rec.active) { try { r.start(); return; } catch { /* fall through */ } }
           resolve();
         };
       });
       r.onerror = (e) => { if (e.error === "not-allowed" || e.error === "service-not-allowed") rec.recogFailed = true; };
       try { r.start(); rec.recognition = r; } catch { rec.recognition = null; }
+      if (rec.recognition) await Promise.race([listening, sleep(1500)]);
     }
   }
+
+  // the user moved on while this was starting
+  if (current() !== item || state.view !== "practice") {
+    rec.active = false;
+    if (rec.recognition) rec.recognition.abort();
+    stream.getTracks().forEach((tr) => tr.stop());
+    state.starting = false;
+    return;
+  }
+
+  fx.recStart();            // the cue to speak; ends before the recording starts
+  await sleep(160);
+  rec.recorder = new MediaRecorder(stream);
+  rec.recorder.ondataavailable = (e) => { if (e.data.size) rec.chunks.push(e.data); };
+  rec.stopped = new Promise((resolve) => { rec.recorder.onstop = resolve; });
+  rec.recorder.start();
   state.recording = rec;
+  state.starting = false;
   setRecordButton(true);
   setAutoState(state.auto ? recPrompt() : "🎙 录音中，按 R 结束", "rec");
   watchLevel(rec);
@@ -963,6 +1000,7 @@ async function stopRecording() {
   const rec = state.recording;
   if (!rec) return;
   state.recording = null;
+  rec.active = false;
   setRecordButton(false);
   $("level").hidden = true;
   rec.recorder.stop();
@@ -1155,14 +1193,14 @@ async function afterWordScore(rec, result) {
   }
 }
 
-/* Put a sentence back a few places later, once per session. */
+/* Put a sentence that did not pass at the end of the round, once per session.
+   It goes after the planned sentences, so the planned count never changes. */
 function requeue(id) {
   const s = state.session;
   if (!s || s.requeued.has(id)) return;
   s.requeued.add(id);
-  const at = Math.min(s.pos + 4, s.queue.length);
   const orig = s.queue.find((q) => q.id === id) || { id };
-  s.queue.splice(at, 0, { ...orig, kind: orig.word ? "drill" : "again" });
+  s.queue.push({ ...orig, kind: orig.word ? "drill" : "again" });
   renderRunbar();
 }
 
