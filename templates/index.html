@@ -26,7 +26,7 @@
         <h1 class="hero-title" id="hero-title"></h1>
         <p class="hero-plan" id="hero-plan"></p>
         <button class="btn start" id="btn-start">开始今天的练习</button>
-        <p class="hero-hint" id="hero-hint">回车开始 · 标准发音放完会自动录音，说完停一秒自动打分</p>
+        <p class="hero-hint" id="hero-hint">回车开始 · 标准发音放完会自动录音，说完停 2 秒自动打分，中间想一想不会被打断</p>
       </div>
       <div class="map-head">
         <h2>点亮地图</h2>
@@ -97,6 +97,12 @@
           <input type="checkbox" id="hover-speak"> 悬停发音
         </label>
         <label class="check"><input type="checkbox" id="sound-fx"> 音效</label>
+        <label title="自动模式下，说完后停顿多久算结束。句子说到一大半之前的停顿，会多等一会儿">说完停顿
+          <select id="pause-ms">
+            <option value="1500">1.5 秒</option>
+            <option value="2000">2 秒</option>
+            <option value="3000">3 秒</option>
+          </select> 结束</label>
         <label id="voice-wrap" hidden>声音 <select id="voice"></select></label>
       </div>
       <p class="keys">空格 播放/暂停 · R 录音/停止 · P 回放我的 · T 中文 · E 读表达 · S 慢速 · A 自动 · 回车 继续 · ← → 切换 · Esc 停止</p>
@@ -142,6 +148,7 @@
   <div class="pops" id="pops"></div>
   <div class="toast" id="toast" hidden></div>
 
+  <script src="{{ url_for('static', filename='vad.js') }}" defer></script>
   <script src="{{ url_for('static', filename='app.js') }}" defer></script>
 </body>
 </html>
