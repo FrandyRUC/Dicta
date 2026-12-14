@@ -150,6 +150,18 @@
     <!-- Progress -->
     <section id="view-progress" class="view" hidden>
       <div class="stats" id="stats"></div>
+      <h2>最近 30 天</h2>
+      <div class="trend">
+        <figure class="chart">
+          <figcaption>说顺的句子（累计）</figcaption>
+          <div class="chart-box" id="chart-smooth"></div>
+        </figure>
+        <figure class="chart">
+          <figcaption>每天的平均分 <small>没练的日子空着</small></figcaption>
+          <div class="chart-box" id="chart-avg"></div>
+        </figure>
+      </div>
+      <details class="trend-table"><summary>看数字</summary><table id="trend-table"></table></details>
       <div class="map-head">
         <h2>点亮地图</h2>
         <div class="legend" id="legend2"></div>

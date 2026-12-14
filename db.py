@@ -170,6 +170,15 @@ class Store:
                 (word, now.isoformat(timespec="seconds"), now.date().isoformat(), score, int(cleared)),
             )
 
+    def daily_scores(self, since):
+        """day (iso) → (attempts, average score) from `since` on."""
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT day, COUNT(*), AVG(score) FROM attempts WHERE day >= ? GROUP BY day",
+                (since,),
+            ).fetchall()
+        return {d: (n, avg) for d, n, avg in rows}
+
     def today_count(self):
         with self._conn() as conn:
             (n,) = conn.execute(
@@ -494,3 +503,22 @@ def achievement_info(key, sections=()):
                 "desc": f"「{title}」全部说顺" if title else "这一节全部说顺"}
     title, desc = ACHIEVEMENTS.get(key, (key, ""))
     return {"key": key, "title": title, "desc": desc}
+
+
+def trend(stats, daily, today, days=30):
+    """Last `days` days: sentences said smoothly so far (stage 2 reached on or
+    before that day) and the day's attempts and average score.
+    `daily` maps day (iso) → (attempts, average score)."""
+    today = _day(today)
+    reached = sorted(sorted(s["good_days"])[1] for s in stats.values() if len(s["good_days"]) >= 2)
+    out, k = [], 0
+    first = today - timedelta(days=days - 1)
+    k = sum(1 for d in reached if _day(d) < first)
+    for i in range(days):
+        d = first + timedelta(days=i)
+        iso = d.isoformat()
+        while k < len(reached) and reached[k] <= iso:
+            k += 1
+        n, avg = daily.get(iso, (0, None))
+        out.append({"day": iso, "smooth": k, "attempts": n, "avg": round(avg) if avg is not None else None})
+    return out

@@ -1,7 +1,7 @@
 from datetime import date
 
 from db import (build_session, check_achievements, item_schedule, item_stage, stats_from_rows,
-                stuck_items, streak, weak_due)
+                stuck_items, streak, trend, weak_due)
 
 D = date(2026, 12, 13)
 
@@ -126,3 +126,19 @@ def test_sentences_that_keep_failing_rest_longer():
     assert [q["id"] for q in s["queue"]] == ["i1"]
     stuck = stuck_items(its, st)
     assert [x["id"] for x in stuck] == ["i0"] and stuck[0]["fail_days"] == 3 and stuck[0]["next_day"] == "2026-12-16"
+
+
+def test_trend_counts_smooth_sentences_by_day():
+    st = stats_from_rows(rows(("a", "2026-12-01", 90), ("a", "2026-12-03", 90),     # smooth from 12-03
+                              ("b", "2026-12-10", 90), ("b", "2026-12-12", 95),     # smooth from 12-12
+                              ("c", "2026-12-12", 90)), 85)                        # stage 1 only
+    out = trend(st, {"2026-12-12": (3, 91.7)}, D, days=14)
+    assert len(out) == 14 and out[0]["day"] == "2026-11-30" and out[-1]["day"] == "2026-12-13"
+    by = {x["day"]: x for x in out}
+    assert by["2026-12-02"]["smooth"] == 0 and by["2026-12-03"]["smooth"] == 1
+    assert by["2026-12-12"]["smooth"] == 2 and by["2026-12-13"]["smooth"] == 2
+    assert by["2026-12-12"]["attempts"] == 3 and by["2026-12-12"]["avg"] == 92
+    assert by["2026-12-11"]["avg"] is None
+    # sentences smooth before the window are counted from its first day
+    short = trend(st, {}, D, days=3)                       # 12-11 .. 12-13
+    assert [x["smooth"] for x in short] == [1, 2, 2]

@@ -1661,6 +1661,7 @@ async function renderProgress() {
 
   renderLegend($("legend2"));
   renderMap($("progress-map"));
+  api("/api/trend").then((r) => { state.trend = r.days; renderTrend(r.days); }).catch(() => {});
 
   $("section-bars").innerHTML = p.sections.map((s) => {
     const smooth = s.stages[2] + s.stages[3] + s.stages[4];
@@ -1689,6 +1690,100 @@ async function renderProgress() {
   words.innerHTML = p.problem_words.length
     ? p.problem_words.map((w) => `<button class="word" data-word="${escapeHtml(w.word)}">${escapeHtml(w.word)} <small>${w.count}</small></button>`).join("")
     : `<p class="hint">现在没有问题词。</p>`;
+}
+
+/* ---------- 30-day trend (two small charts, one measure each) ---------- */
+
+const CH = { w: 600, h: 170, l: 40, r: 70, t: 14, b: 30 };
+
+function chartFrame(days, yMax, ticks) {
+  const iw = CH.w - CH.l - CH.r, ih = CH.h - CH.t - CH.b;
+  const x = (i) => CH.l + (iw * (i + 0.5)) / days.length;
+  const y = (v) => CH.t + ih - (ih * v) / (yMax || 1);
+  const grid = ticks.map((v) => `<line class="grid" x1="${CH.l}" x2="${CH.w - CH.r}" y1="${y(v)}" y2="${y(v)}"/>` +
+    `<text class="tick" x="${CH.l - 8}" y="${y(v) + 5}" text-anchor="end">${v}</text>`).join("");
+  const label = (i, anchor) => `<text class="tick" x="${x(i)}" y="${CH.h - 6}" text-anchor="${anchor}">${shortDate(days[i].day)}</text>`;
+  const xLabels = label(0, "start") + label(Math.floor(days.length / 2), "middle") + label(days.length - 1, "end");
+  return { x, y, iw, ih, grid, xLabels, step: iw / days.length };
+}
+
+function niceMax(v) {
+  if (v <= 5) return 5;
+  const p = Math.pow(10, Math.floor(Math.log10(v)));
+  for (const m of [1, 2, 2.5, 5, 10]) if (m * p >= v) return m * p;
+  return 10 * p;
+}
+
+function renderTrend(days) {
+  // cumulative sentences said smoothly: one line
+  const sMax = niceMax(Math.max(1, ...days.map((d) => d.smooth)));
+  const f = chartFrame(days, sMax, sMax % 2 ? [0, sMax] : [0, sMax / 2, sMax]);
+  const pts = days.map((d, i) => `${f.x(i)},${f.y(d.smooth)}`).join(" ");
+  const last = days[days.length - 1];
+  $("chart-smooth").innerHTML = `<svg viewBox="0 0 ${CH.w} ${CH.h}" role="img" aria-label="说顺的句子累计，最近 30 天，现在 ${last.smooth} 句">
+    ${f.grid}${f.xLabels}
+    <polyline class="line" points="${pts}"/>
+    <line class="cross" id="cross-smooth" y1="${CH.t}" y2="${CH.h - CH.b}" visibility="hidden"/>
+    <circle class="dot" cx="${f.x(days.length - 1)}" cy="${f.y(last.smooth)}" r="4"/>
+    <text class="end" x="${f.x(days.length - 1) + 10}" y="${f.y(last.smooth) + 6}">${last.smooth}</text>
+    ${hitAreas(days, f, "smooth")}
+  </svg>`;
+
+  // daily average score: bars on practice days, a dashed line at the pass mark
+  const g = chartFrame(days, 100, [0, 50, 100]);
+  const w = Math.max(2, g.step - 2), r = Math.min(4, w / 2), base = g.y(0);
+  const bars = days.map((d, i) => {
+    if (d.avg === null) return "";
+    const x0 = g.x(i) - w / 2, top = g.y(d.avg);
+    return `<path class="bar" d="M${x0},${base} V${top + r} Q${x0},${top} ${x0 + r},${top} H${x0 + w - r} Q${x0 + w},${top} ${x0 + w},${top + r} V${base} Z"/>`;
+  }).join("");
+  const pass = g.y(state.passScore);
+  $("chart-avg").innerHTML = `<svg viewBox="0 0 ${CH.w} ${CH.h}" role="img" aria-label="最近 30 天每天的平均分">
+    ${g.grid}${g.xLabels}${bars}
+    <line class="pass" x1="${CH.l}" x2="${CH.w - CH.r}" y1="${pass}" y2="${pass}"/>
+    <text class="tick" x="${CH.w - CH.r + 6}" y="${pass + 5}">达标 ${state.passScore}</text>
+    ${hitAreas(days, g, "avg")}
+  </svg>`;
+
+  $("trend-table").innerHTML = `<tr><th>日期</th><th>说顺（累计）</th><th>录音次数</th><th>平均分</th></tr>` +
+    days.filter((d) => d.attempts).reverse().map((d) =>
+      `<tr><td>${shortDate(d.day)}</td><td>${d.smooth}</td><td>${d.attempts}</td><td>${d.avg}</td></tr>`).join("");
+}
+
+/* Invisible full-height columns, one a day, that drive the tooltip. */
+function hitAreas(days, f, kind) {
+  return days.map((d, i) => `<rect class="hit" data-kind="${kind}" data-i="${i}" x="${f.x(i) - f.step / 2}" y="${CH.t}" width="${f.step}" height="${CH.h - CH.t - CH.b}"/>`).join("");
+}
+
+function wireTrendHover() {
+  const tip = document.createElement("div");
+  tip.className = "chart-tip";
+  tip.hidden = true;
+  document.body.appendChild(tip);
+  for (const id of ["chart-smooth", "chart-avg"]) {
+    const box = $(id);
+    box.addEventListener("mousemove", (e) => {
+      const h = e.target.closest(".hit");
+      if (!h || !state.trend) { tip.hidden = true; return; }
+      const d = state.trend[Number(h.dataset.i)];
+      tip.textContent = h.dataset.kind === "smooth"
+        ? `${shortDate(d.day)} · 说顺 ${d.smooth} 句`
+        : d.attempts ? `${shortDate(d.day)} · 平均 ${d.avg} 分 · 录了 ${d.attempts} 次` : `${shortDate(d.day)} · 没练`;
+      tip.hidden = false;
+      tip.style.left = `${e.clientX + 12}px`;
+      tip.style.top = `${e.clientY - 34}px`;
+      const cross = box.querySelector(".cross");
+      if (cross) {
+        const cx = Number(h.getAttribute("x")) + Number(h.getAttribute("width")) / 2;
+        cross.setAttribute("x1", cx); cross.setAttribute("x2", cx); cross.setAttribute("visibility", "visible");
+      }
+    });
+    box.addEventListener("mouseleave", () => {
+      tip.hidden = true;
+      const cross = box.querySelector(".cross");
+      if (cross) cross.setAttribute("visibility", "hidden");
+    });
+  }
 }
 
 /* ---------- views & wiring ---------- */
@@ -1759,6 +1854,7 @@ function wire() {
     if (m) { const it = state.byId.get(m.dataset.model); if (it) speak(it.example); }
   });
   $("btn-sum-home").addEventListener("click", () => switchView("home"));
+  wireTrendHover();
   $("set-new").addEventListener("change", (e) => changePlan("newPerDay", e.target.value));
   $("set-size").addEventListener("change", (e) => changePlan("roundSize", e.target.value));
 

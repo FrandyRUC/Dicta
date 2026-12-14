@@ -7,7 +7,7 @@ import urllib.request
 from flask import Flask, jsonify, redirect, render_template, request, send_file, session, url_for
 
 from config import Config
-from db import (ACHIEVEMENTS, STAGES, stuck_items, Store, achievement_info, build_session, check_achievements,
+from db import (ACHIEVEMENTS, STAGES, stuck_items, trend, Store, achievement_info, build_session, check_achievements,
                 item_schedule, streak)
 from parser import parse_file, tokens
 from pronounce import Pronouncer
@@ -332,6 +332,17 @@ def api_summary():
         streak=current_streak(),
         best=best,
     )
+
+
+@app.route("/api/trend")
+@login_required
+def api_trend():
+    """The last 30 days: sentences said smoothly so far, daily attempts and average score."""
+    from datetime import timedelta
+    today = store.today()
+    since = (today - timedelta(days=29)).isoformat()
+    stats = store.item_stats(Config.PASS_SCORE)
+    return jsonify(days=trend(stats, store.daily_scores(since), today))
 
 
 @app.route("/api/progress")
