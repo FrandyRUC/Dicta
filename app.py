@@ -1,4 +1,5 @@
 import functools
+import logging
 import hmac
 import re
 import urllib.error
@@ -21,6 +22,7 @@ store = Store(Config.DATABASE, Config.TIMEZONE)
 translator = Translator(Config, store)
 pronouncer = Pronouncer(Config, store)
 transcriber = Transcriber(Config)
+app.logger.setLevel(logging.INFO)
 speaker = Speaker(Config)
 
 _content_cache = {"mtime": None, "sections": [], "items": [], "speakable": set()}
@@ -181,9 +183,10 @@ def api_attempt():
     if fields["score"] is None:
         return jsonify(error="score required"), 400
     words = [str(w)[:40] for w in (data.get("problem_words") or [])][:50]
+    heard = str(data["heard"])[:300] if data.get("heard") is not None else None
     today = store.today()
     before = item_schedule(store.item_stats(Config.PASS_SCORE).get(item["id"]), today)["stage"]
-    store.add_attempt(item["id"], data["engine"], problem_words=words, **fields)
+    store.add_attempt(item["id"], data["engine"], problem_words=words, heard=heard, **fields)
     stat = store.item_stats(Config.PASS_SCORE).get(item["id"])
     return jsonify(
         ok=True,
@@ -207,7 +210,8 @@ def api_word_attempt():
         return jsonify(error="score must be 0-100"), 400
     if score is None:
         return jsonify(error="score required"), 400
-    store.add_word_attempt(word, score, bool(data.get("cleared")))
+    heard = str(data["heard"])[:300] if data.get("heard") is not None else None
+    store.add_word_attempt(word, score, bool(data.get("cleared")), heard)
     return jsonify(ok=True)
 
 
@@ -229,9 +233,16 @@ _MAX_RECORDING = 3 * 1024 * 1024
 def api_save_recording():
     """Keep the first and the latest recording of a sentence."""
     _, items = load_content()
-    item_id = request.form.get("item_id", "")
-    if item_id not in {i["id"] for i in items} or not re.fullmatch(r"[0-9a-f]{10}(-\d+)?", item_id):
-        return jsonify(error="unknown item"), 400
+    word = (request.form.get("word") or "").strip().lower()
+    if word:
+        # word drill: the latest try only, under word-<word>
+        if not re.fullmatch(r"[a-z0-9][a-z0-9'\-]{0,39}", word):
+            return jsonify(error="bad word"), 400
+        item_id = "word-" + word.replace("'", "_")
+    else:
+        item_id = request.form.get("item_id", "")
+        if item_id not in {i["id"] for i in items} or not re.fullmatch(r"[0-9a-f]{10}(-\d+)?", item_id):
+            return jsonify(error="unknown item"), 400
     f = request.files.get("audio")
     if f is None:
         return jsonify(error="audio required"), 400
@@ -248,7 +259,10 @@ def api_save_recording():
         return jsonify(error="score must be 0-100"), 400
     folder = Config.RECORDINGS_DIR / item_id
     folder.mkdir(parents=True, exist_ok=True)
-    kinds = ["latest"] if store.recording(item_id, "first") else ["first", "latest"]
+    if word:
+        kinds = ["latest"]
+    else:
+        kinds = ["latest"] if store.recording(item_id, "first") else ["first", "latest"]
     for kind in kinds:
         name = f"{kind}.{ext}"
         for old in folder.glob(f"{kind}.*"):
@@ -281,6 +295,7 @@ def api_transcribe():
     except STTError as exc:
         app.logger.warning("transcription failed: %s", exc)
         return jsonify(error=f"transcription failed: {exc}"), 502
+    app.logger.info("transcribed %d bytes, expected %r, heard %r", len(blob), reference[:80], text[:120])
     return jsonify(text=text)
 
 
