@@ -36,6 +36,12 @@ CREATE TABLE IF NOT EXISTS word_attempts (
     score REAL NOT NULL,
     cleared INTEGER NOT NULL DEFAULT 0   -- passed twice in a row: off the problem list
 );
+CREATE TABLE IF NOT EXISTS pronunciations (
+    word TEXT PRIMARY KEY,
+    ipa TEXT NOT NULL,
+    model TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS translations (
     text TEXT PRIMARY KEY,
     zh TEXT NOT NULL,
@@ -229,6 +235,20 @@ class Store:
             conn.execute(
                 "INSERT OR REPLACE INTO translations (text, zh, model, created_at) VALUES (?, ?, ?, ?)",
                 (text, zh, model, self.now().isoformat(timespec="seconds")),
+            )
+
+    # ---------- pronunciations (words the dictionary does not have) ----------
+
+    def pronunciation(self, word):
+        with self._conn() as conn:
+            row = conn.execute("SELECT ipa FROM pronunciations WHERE word = ?", (word,)).fetchone()
+        return row[0] if row else None
+
+    def save_pronunciation(self, word, ipa, model):
+        with self._conn() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO pronunciations (word, ipa, model, created_at) VALUES (?, ?, ?, ?)",
+                (word, ipa, model, self.now().isoformat(timespec="seconds")),
             )
 
     # ---------- recordings ----------

@@ -39,8 +39,9 @@ def _output_text(body):
     return "".join(parts).strip()
 
 
-def openai_translate(text, key, model):
-    payload = {"model": model, "instructions": INSTRUCTIONS, "input": text}
+def openai_text(text, key, model, instructions):
+    """One reply from the OpenAI Responses API."""
+    payload = {"model": model, "instructions": instructions, "input": text}
     try:
         raw = _with_retries(lambda: _post(
             "https://api.openai.com/v1/responses",
@@ -50,10 +51,14 @@ def openai_translate(text, key, model):
         ))
     except TTSError as exc:
         raise TranslationError(str(exc)) from exc
-    zh = _output_text(json.loads(raw))
-    if not zh:
-        raise TranslationError("empty translation")
-    return zh
+    out = _output_text(json.loads(raw))
+    if not out:
+        raise TranslationError("empty reply")
+    return out
+
+
+def openai_translate(text, key, model):
+    return openai_text(text, key, model, INSTRUCTIONS)
 
 
 class Translator:
