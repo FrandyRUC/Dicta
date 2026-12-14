@@ -32,6 +32,9 @@ const state = {
   idleReason: null,   // why the automatic loop is waiting for the user
   visitTries: 0,      // recordings scored on this visit to the card
   zhOpen: false,
+  translation: false, // server can translate example sentences
+  zh: new Map(),      // item id → Chinese of the example sentence
+  zhLoading: new Map(),
   view: "home",
   pauseMs: 2000,      // how long a pause at the end of a sentence ends the recording
 };
@@ -300,7 +303,10 @@ async function warm(texts) {
 
 function prefetch() {
   const s = state.session;
-  if (!s || !state.tts || state.ttsFailed) return;
+  if (!s) return;
+  const nextQ = s.queue[s.pos + 1];
+  if (nextQ) loadZh(state.byId.get(nextQ.id));
+  if (!state.tts || state.ttsFailed) return;
   const texts = [];
   for (const d of [0, 1]) {
     const q = s.queue[s.pos + d];
@@ -612,11 +618,41 @@ function renderCard() {
   renderWords($("expression-text"), item.expression, null, null);
   $("stress").textContent = item.stress ? `重音：${item.stress}` : "";
   $("meaning").textContent = item.meaning;
+  renderZhSentence(item);
   $("note").innerHTML = item.note ? escapeHtml(item.note).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>") : "";
   renderSentence(item, null);
   renderStage(item);
   setAutoState(state.auto ? "" : "手动模式：空格听，R 录音，→ 下一句");
   prefetch();
+}
+
+/* Chinese of the example sentence: fetched once per sentence, kept by the server. */
+function loadZh(item) {
+  if (!state.translation || !item) return Promise.resolve(null);
+  if (state.zh.has(item.id)) return Promise.resolve(state.zh.get(item.id));
+  if (state.zhLoading.has(item.id)) return state.zhLoading.get(item.id);
+  const p = api(`/api/translation/${item.id}`)
+    .then((r) => { state.zh.set(item.id, r.zh); return r.zh; })
+    .catch(() => null)
+    .finally(() => state.zhLoading.delete(item.id));
+  state.zhLoading.set(item.id, p);
+  return p;
+}
+
+function renderZhSentence(item) {
+  const el = $("zh-sentence");
+  if (!state.translation) {
+    el.textContent = "没有配置 OpenAI 密钥，暂时没有句子翻译。";
+    el.classList.add("muted");
+    return;
+  }
+  el.classList.remove("muted");
+  if (state.zh.has(item.id)) { el.textContent = state.zh.get(item.id); return; }
+  el.textContent = "翻译中…";
+  loadZh(item).then((zh) => {
+    if (current() !== item) return;
+    el.textContent = zh || "这句的翻译没生成出来，换一句再回来会重试。";
+  });
 }
 
 function renderZh() {
@@ -1491,6 +1527,7 @@ async function init() {
     state.passScore = data.pass_score;
     state.tts = data.tts;
     state.ttsVersion = data.tts_version;
+    state.translation = !!data.translation;
   } catch (e) {
     toast("题库加载失败：" + e.message, 5000);
     return;

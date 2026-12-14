@@ -10,11 +10,13 @@ from config import Config
 from db import (ACHIEVEMENTS, STAGES, Store, achievement_info, build_session, check_achievements,
                 item_schedule, streak)
 from parser import parse_file, tokens
+from translate import TranslationError, Translator
 from tts import Speaker, TTSError
 
 app = Flask(__name__)
 app.config.from_object(Config)
 store = Store(Config.DATABASE, Config.TIMEZONE)
+translator = Translator(Config, store)
 speaker = Speaker(Config)
 
 _content_cache = {"mtime": None, "sections": [], "items": [], "speakable": set()}
@@ -104,6 +106,7 @@ def api_items():
         engine="azure" if azure_enabled() else "browser",
         tts=speaker.provider,
         tts_version=speaker.version,
+        translation=translator.enabled,
         pass_score=Config.PASS_SCORE,
         stages=STAGES,
     )
@@ -323,6 +326,26 @@ def api_tts():
     # is never shadowed by an old copy in the browser cache.
     resp.headers["Cache-Control"] = "private, no-cache"
     return resp
+
+
+@app.route("/api/translation/<item_id>")
+@login_required
+def api_translation(item_id):
+    """Chinese translation of an item's example sentence."""
+    _, items = load_content()
+    item = next((i for i in items if i["id"] == item_id), None)
+    if item is None:
+        return jsonify(error="unknown item"), 404
+    cached = store.translation(item["example"])
+    if cached:
+        return jsonify(zh=cached)
+    if not translator.enabled:
+        return jsonify(error="no translation provider configured"), 404
+    try:
+        return jsonify(zh=translator.translate(item["example"]))
+    except TranslationError as exc:
+        app.logger.warning("translation failed: %s", exc)
+        return jsonify(error=f"translation failed: {exc}"), 502
 
 
 @app.route("/api/speech-token")
