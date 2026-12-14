@@ -1,7 +1,7 @@
 import json
 import sqlite3
 from collections import Counter
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 SCHEMA = """
@@ -19,7 +19,49 @@ CREATE TABLE IF NOT EXISTS attempts (
     problem_words TEXT NOT NULL DEFAULT '[]'
 );
 CREATE INDEX IF NOT EXISTS idx_attempts_item ON attempts(item_id);
+CREATE TABLE IF NOT EXISTS days_done (
+    day TEXT PRIMARY KEY,
+    done_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS achievements (
+    key TEXT PRIMARY KEY,
+    unlocked_at TEXT NOT NULL,
+    detail TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS recordings (
+    item_id TEXT NOT NULL,
+    kind TEXT NOT NULL,          -- first | latest
+    filename TEXT NOT NULL,
+    mime TEXT NOT NULL,
+    day TEXT NOT NULL,
+    score REAL,
+    PRIMARY KEY (item_id, kind)
+);
 """
+
+# Days to wait before a "said smoothly" sentence comes back, by number of good days.
+REVIEW_INTERVALS = {2: 3, 3: 7, 4: 14}
+REVIEW_INTERVAL_MAX = 30
+
+STAGES = {0: "新句", 1: "会读", 2: "说顺", 3: "脱口而出", 4: "面试可用"}
+
+ACHIEVEMENTS = {
+    "first_pass": ("第一次达标", "第一句读到 85 分以上"),
+    "first_100": ("满分", "第一次拿到 100 分"),
+    "comeback": ("逆袭", "一句话从 40 分以下练到 90 分以上"),
+    "smooth_10": ("渐入佳境", "10 句达到 ★★ 说顺"),
+    "smooth_50": ("半个面试官", "50 句达到 ★★ 说顺"),
+    "smooth_all": ("全部说顺", "所有句子都达到 ★★ 说顺"),
+    "attempts_100": ("一百遍", "累计录音 100 次"),
+    "streak_3": ("三天不断", "连续练习 3 天"),
+    "streak_7": ("一周不断", "连续练习 7 天"),
+    "streak_30": ("一个月不断", "连续练习 30 天"),
+}
+# section_clear:<n> is added per section: every sentence of that section said smoothly.
+
+
+def _day(value):
+    return value if isinstance(value, date) else date.fromisoformat(value)
 
 
 class Store:
@@ -38,6 +80,11 @@ class Store:
     def now(self):
         return datetime.now(self.tz)
 
+    def today(self):
+        return self.now().date()
+
+    # ---------- attempts ----------
+
     def add_attempt(self, item_id, engine, score, accuracy=None, fluency=None,
                     completeness=None, prosody=None, problem_words=()):
         now = self.now()
@@ -51,26 +98,18 @@ class Store:
                  score, accuracy, fluency, completeness, prosody, json.dumps(words)),
             )
 
-    def item_stats(self, mastery_score):
-        """Per item: attempts, best, last score, last time, days at mastery level."""
-        stats = {}
+    def item_stats(self, pass_score):
+        """Per item: attempts, scores, the days it passed, first and last attempt."""
         with self._conn() as conn:
             rows = conn.execute(
                 "SELECT item_id, created_at, day, score FROM attempts ORDER BY id"
             ).fetchall()
-        for r in rows:
-            s = stats.setdefault(r["item_id"], {
-                "attempts": 0, "best": 0.0, "last": None, "last_at": None, "good_days": set(),
-            })
-            s["attempts"] += 1
-            s["best"] = max(s["best"], r["score"])
-            s["last"] = r["score"]
-            s["last_at"] = r["created_at"]
-            if r["score"] >= mastery_score:
-                s["good_days"].add(r["day"])
-        for s in stats.values():
-            s["good_days"] = len(s["good_days"])
-        return stats
+        return stats_from_rows(rows, pass_score)
+
+    def attempt_count(self):
+        with self._conn() as conn:
+            (n,) = conn.execute("SELECT COUNT(*) FROM attempts").fetchone()
+        return n
 
     def problem_words(self, limit=30):
         counts = Counter()
@@ -82,18 +121,240 @@ class Store:
     def today_count(self):
         with self._conn() as conn:
             (n,) = conn.execute(
-                "SELECT COUNT(*) FROM attempts WHERE day = ?", (self.now().date().isoformat(),)
+                "SELECT COUNT(*) FROM attempts WHERE day = ?", (self.today().isoformat(),)
             ).fetchone()
         return n
 
+    def today_span_minutes(self):
+        """Minutes between the first and last attempt today (rough practice time)."""
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT MIN(created_at), MAX(created_at) FROM attempts WHERE day = ?",
+                (self.today().isoformat(),),
+            ).fetchone()
+        if not row[0]:
+            return 0
+        span = datetime.fromisoformat(row[1]) - datetime.fromisoformat(row[0])
+        return max(1, round(span.total_seconds() / 60))
 
-def item_status(stat, mastery_days, review_after_days, now):
-    """new / learning / mastered / review"""
-    if not stat:
-        return "new"
-    if stat["good_days"] >= mastery_days:
-        last = datetime.fromisoformat(stat["last_at"])
-        if now - last > timedelta(days=review_after_days):
-            return "review"
-        return "mastered"
-    return "learning"
+    # ---------- days & streak ----------
+
+    def mark_day_done(self):
+        now = self.now()
+        with self._conn() as conn:
+            conn.execute(
+                "INSERT OR IGNORE INTO days_done (day, done_at) VALUES (?, ?)",
+                (now.date().isoformat(), now.isoformat(timespec="seconds")),
+            )
+
+    def done_days(self):
+        with self._conn() as conn:
+            return {_day(r[0]) for r in conn.execute("SELECT day FROM days_done")}
+
+    # ---------- achievements ----------
+
+    def achievements(self):
+        with self._conn() as conn:
+            return {r["key"]: dict(r) for r in conn.execute("SELECT * FROM achievements")}
+
+    def unlock(self, keys):
+        """Record achievements; return the keys that were newly unlocked."""
+        if not keys:
+            return []
+        have = self.achievements()
+        new = [k for k in keys if k not in have]
+        now = self.now().isoformat(timespec="seconds")
+        with self._conn() as conn:
+            conn.executemany(
+                "INSERT OR IGNORE INTO achievements (key, unlocked_at) VALUES (?, ?)",
+                [(k, now) for k in new],
+            )
+        return new
+
+    # ---------- recordings ----------
+
+    def recordings(self):
+        with self._conn() as conn:
+            out = {}
+            for r in conn.execute("SELECT * FROM recordings"):
+                out.setdefault(r["item_id"], {})[r["kind"]] = dict(r)
+            return out
+
+    def recording(self, item_id, kind):
+        with self._conn() as conn:
+            r = conn.execute("SELECT * FROM recordings WHERE item_id = ? AND kind = ?",
+                             (item_id, kind)).fetchone()
+        return dict(r) if r else None
+
+    def save_recording(self, item_id, kind, filename, mime, score):
+        with self._conn() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO recordings (item_id, kind, filename, mime, day, score)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
+                (item_id, kind, filename, mime, self.today().isoformat(), score),
+            )
+
+
+def stats_from_rows(rows, pass_score):
+    stats = {}
+    for r in rows:
+        s = stats.setdefault(r["item_id"], {
+            "attempts": 0, "best": 0.0, "last": None, "last_at": None,
+            "first_day": r["day"], "first_score": r["score"],
+            "days": set(), "good_days": set(), "low": 100.0, "comeback": False,
+        })
+        s["attempts"] += 1
+        s["best"] = max(s["best"], r["score"])
+        s["last"] = r["score"]
+        s["last_at"] = r["created_at"]
+        s["days"].add(r["day"])
+        if r["score"] >= pass_score:
+            s["good_days"].add(r["day"])
+        if r["score"] >= 90 and s["low"] <= 40:
+            s["comeback"] = True
+        s["low"] = min(s["low"], r["score"])
+    return stats
+
+
+# ---------- stages & scheduling (pure functions) ----------
+
+def item_stage(stat):
+    """0 new, 1 read once (passed on one day), 2 said smoothly (passed on two days)."""
+    if not stat or not stat["good_days"]:
+        return 0
+    return 1 if len(stat["good_days"]) == 1 else 2
+
+
+def review_interval(good_days):
+    return REVIEW_INTERVALS.get(good_days, REVIEW_INTERVAL_MAX)
+
+
+def item_schedule(stat, today):
+    """Stage plus what happens next for one item."""
+    today = _day(today)
+    stage = item_stage(stat)
+    out = {
+        "stage": stage,
+        "good_days": len(stat["good_days"]) if stat else 0,
+        "attempted_today": bool(stat) and today.isoformat() in stat["days"],
+        "passed_today": bool(stat) and today.isoformat() in stat["good_days"],
+        "next_due": None,
+        "due": False,
+    }
+    if stage == 0:
+        return out
+    last_good = max(_day(d) for d in stat["good_days"])
+    wait = 1 if stage == 1 else review_interval(out["good_days"])
+    nxt = last_good + timedelta(days=wait)
+    out["next_due"] = nxt.isoformat()
+    out["due"] = today >= nxt
+    return out
+
+
+def new_order(items):
+    """Order new sentences are introduced: top 25, then high priority, then the rest."""
+    def rank(pair):
+        idx, item = pair
+        tier = 0 if item.get("top25") else (1 if item.get("priority") == "high" else 2)
+        return (tier, idx)
+    return [item for _, item in sorted(enumerate(items), key=rank)]
+
+
+def build_session(items, stats, today, new_per_day=8, size=25, extra_new=0):
+    """Today's practice queue: due reviews, then new sentences, then weak ones.
+
+    Anything already tried today is left out, so finishing the queue means
+    the day is done, and coming back later only shows what was not reached.
+    """
+    today = _day(today)
+    iso = today.isoformat()
+    reviews, weak, fresh = [], [], []
+    introduced_today = 0
+    for item in items:
+        s = stats.get(item["id"])
+        if s and s["first_day"] == iso:
+            introduced_today += 1
+        if s and iso in s["days"]:
+            continue
+        sched = item_schedule(s, today)
+        if not s:
+            fresh.append(item)
+        elif sched["stage"] == 0:
+            weak.append((s["last_at"], item))
+        elif sched["due"]:
+            last_good = max(s["good_days"])
+            reviews.append((last_good, item))
+    reviews.sort(key=lambda p: p[0])
+    weak.sort(key=lambda p: p[0])
+    new_items = new_order(fresh)[:max(0, new_per_day + extra_new - introduced_today)]
+    n_new = min(len(new_items), size)
+    n_rev = min(len(reviews), size - n_new)
+    n_weak = min(len(weak), size - n_new - n_rev)
+    queue = ([{"id": i["id"], "kind": "review"} for _, i in reviews[:n_rev]]
+             + [{"id": i["id"], "kind": "new"} for i in new_items[:n_new]]
+             + [{"id": i["id"], "kind": "weak"} for _, i in weak[:n_weak]])
+    return {
+        "queue": queue,
+        "counts": {"review": n_rev, "new": n_new, "weak": n_weak},
+        "new_left": len(fresh) - n_new,
+    }
+
+
+def streak(done, today, grace_every=7):
+    """Consecutive done days ending today (or yesterday, if today is not done yet).
+
+    One missed day in any 7 is forgiven; two misses in a row end the streak.
+    """
+    today = _day(today)
+    d = today if today in done else today - timedelta(days=1)
+    count, last_forgiven = 0, None
+    while True:
+        if d in done:
+            count += 1
+        elif (d - timedelta(days=1)) in done and \
+                (last_forgiven is None or (last_forgiven - d).days >= grace_every):
+            last_forgiven = d
+        else:
+            break
+        d -= timedelta(days=1)
+    return count
+
+
+def check_achievements(items, stats, attempt_count, streak_days):
+    """Every achievement key whose condition currently holds."""
+    keys = set()
+    if any(s["good_days"] for s in stats.values()):
+        keys.add("first_pass")
+    if any(s["best"] >= 100 for s in stats.values()):
+        keys.add("first_100")
+    if any(s["comeback"] for s in stats.values()):
+        keys.add("comeback")
+    smooth = sum(1 for i in items if item_stage(stats.get(i["id"])) >= 2)
+    if smooth >= 10:
+        keys.add("smooth_10")
+    if smooth >= 50:
+        keys.add("smooth_50")
+    if items and smooth == len(items):
+        keys.add("smooth_all")
+    if attempt_count >= 100:
+        keys.add("attempts_100")
+    for n in (3, 7, 30):
+        if streak_days >= n:
+            keys.add(f"streak_{n}")
+    sections = {}
+    for i in items:
+        sections.setdefault(i["section"], []).append(item_stage(stats.get(i["id"])) >= 2)
+    for number, flags in sections.items():
+        if all(flags):
+            keys.add(f"section_clear:{number}")
+    return keys
+
+
+def achievement_info(key, sections=()):
+    if key.startswith("section_clear:"):
+        n = int(key.split(":")[1])
+        title = next((s["title"].split(" — ")[0] for s in sections if s["number"] == n), "")
+        return {"key": key, "title": f"第 {n} 节通关",
+                "desc": f"「{title}」全部说顺" if title else "这一节全部说顺"}
+    title, desc = ACHIEVEMENTS.get(key, (key, ""))
+    return {"key": key, "title": title, "desc": desc}

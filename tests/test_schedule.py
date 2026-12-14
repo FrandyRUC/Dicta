@@ -1,0 +1,76 @@
+from datetime import date
+
+from db import build_session, check_achievements, item_schedule, item_stage, stats_from_rows, streak
+
+D = date(2026, 12, 13)
+
+
+def rows(*attempts):
+    """attempts: (item_id, day, score)"""
+    return [{"item_id": i, "day": d, "created_at": d + "T10:00:00", "score": s}
+            for i, d, s in attempts]
+
+
+def items(n, top=(), high=()):
+    return [{"id": f"i{k}", "section": 1 + k // 5, "top25": k in top,
+             "priority": "high" if k in high else "medium"} for k in range(n)]
+
+
+def test_stage_needs_two_different_days():
+    st = stats_from_rows(rows(("a", "2026-12-12", 100), ("a", "2026-12-12", 95)), 85)
+    assert item_stage(st["a"]) == 1
+    st = stats_from_rows(rows(("a", "2026-12-11", 90), ("a", "2026-12-12", 88)), 85)
+    assert item_stage(st["a"]) == 2
+    st = stats_from_rows(rows(("a", "2026-12-12", 60)), 85)
+    assert item_stage(st["a"]) == 0
+
+
+def test_schedule_intervals():
+    st = stats_from_rows(rows(("a", "2026-12-12", 90)), 85)["a"]
+    s = item_schedule(st, D)
+    assert s["stage"] == 1 and s["due"] and s["next_due"] == "2026-12-13"
+    st = stats_from_rows(rows(("a", "2026-12-10", 90), ("a", "2026-12-11", 90)), 85)["a"]
+    s = item_schedule(st, D)
+    assert s["stage"] == 2 and not s["due"] and s["next_due"] == "2026-12-14"
+
+
+def test_session_order_and_quota():
+    its = items(30, top=(20, 21), high=(5,))
+    st = stats_from_rows(rows(
+        ("i0", "2026-12-12", 90),            # stage 1, due today
+        ("i1", "2026-12-12", 50),            # weak
+        ("i2", "2026-12-13", 40),            # tried today: skipped, counts as introduced today
+    ), 85)
+    s = build_session(its, st, D, new_per_day=4, size=25)
+    kinds = [q["kind"] for q in s["queue"]]
+    assert kinds == ["review", "new", "new", "new", "weak"]
+    new_ids = [q["id"] for q in s["queue"] if q["kind"] == "new"]
+    assert new_ids == ["i20", "i21", "i5"]           # top 25, then high priority
+    assert "i2" not in [q["id"] for q in s["queue"]]
+
+
+def test_session_size_cap():
+    its = items(40)
+    s = build_session(its, {}, D, new_per_day=50, size=25)
+    assert len(s["queue"]) == 25 and s["new_left"] == 15
+
+
+def test_streak_with_grace():
+    d = lambda day: date(2026, 12, day)
+    assert streak({d(13), d(12), d(11)}, D) == 3
+    assert streak({d(12), d(11)}, D) == 2                 # today not done yet
+    assert streak({d(13), d(11), d(10)}, D) == 3          # one missed day forgiven
+    assert streak({d(13), d(10)}, D) == 1                 # two in a row end it
+    assert streak({d(13), d(11), d(9), d(8)}, D) == 2     # second miss within 7 days ends it
+    assert streak(set(), D) == 0
+
+
+def test_achievements():
+    its = items(2)
+    st = stats_from_rows(rows(("i0", "2026-12-11", 30), ("i0", "2026-12-12", 100),
+                              ("i1", "2026-12-11", 90), ("i1", "2026-12-12", 90),
+                              ("i0", "2026-12-13", 90)), 85)
+    keys = check_achievements(its, st, attempt_count=5, streak_days=3)
+    assert {"first_pass", "first_100", "comeback", "smooth_all", "streak_3",
+            "section_clear:1"} <= keys
+    assert "streak_7" not in keys

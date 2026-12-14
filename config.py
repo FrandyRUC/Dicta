@@ -48,8 +48,12 @@ class Config:
     OPENAI_TTS_WORD_MODEL = os.environ.get("OPENAI_TTS_WORD_MODEL", "tts-1-hd")
     # auto | azure | openai | browser
     TTS_PROVIDER = os.environ.get("TTS_PROVIDER", "auto")
-    # A sentence counts as "said smoothly" after this score on N different days.
-    MASTERY_SCORE = int(os.environ.get("MASTERY_SCORE", "85"))
-    MASTERY_DAYS = int(os.environ.get("MASTERY_DAYS", "2"))
-    REVIEW_AFTER_DAYS = int(os.environ.get("REVIEW_AFTER_DAYS", "14"))
+    # A recording at or above this score passes. Passing on one day = stage 1
+    # (read once); passing on a second, different day = stage 2 (said smoothly).
+    PASS_SCORE = int(os.environ.get("PASS_SCORE") or os.environ.get("MASTERY_SCORE") or "85")
+    # Today's practice: at most this many new sentences a day, this many in one round.
+    NEW_PER_DAY = int(os.environ.get("NEW_PER_DAY", "8"))
+    SESSION_SIZE = int(os.environ.get("SESSION_SIZE", "25"))
+    # First and latest recording of each sentence, for the before/after replay.
+    RECORDINGS_DIR = _path("RECORDINGS_DIR", "data/recordings")
     TIMEZONE = os.environ.get("TZ_NAME", "America/Vancouver")

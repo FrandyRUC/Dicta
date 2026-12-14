@@ -11,55 +11,75 @@
   <header class="topbar">
     <div class="brand">Dicta</div>
     <nav class="tabs">
-      <button class="tab active" data-view="practice">练习</button>
+      <button class="tab active" data-view="home">今天</button>
       <button class="tab" data-view="progress">进度</button>
     </nav>
+    <span class="streak-chip" id="streak-chip" title="连续练习天数（每 7 天可以断一天）"></span>
     <span class="engine" id="engine" title=""></span>
   </header>
 
   <main>
+    <!-- Home: one button -->
+    <section id="view-home" class="view">
+      <div class="hero" id="hero">
+        <p class="hero-kicker" id="hero-kicker">今天的练习</p>
+        <h1 class="hero-title" id="hero-title"></h1>
+        <p class="hero-plan" id="hero-plan"></p>
+        <button class="btn start" id="btn-start">开始今天的练习</button>
+        <p class="hero-hint" id="hero-hint">回车开始 · 标准发音放完会自动录音，说完停一秒自动打分</p>
+      </div>
+      <div class="map-head">
+        <h2>点亮地图</h2>
+        <div class="legend" id="legend"></div>
+      </div>
+      <div class="map" id="home-map"></div>
+      <p class="hint">点任意格子，从那一句开始自由练习这一节。</p>
+    </section>
+
     <!-- Practice -->
-    <section id="view-practice" class="view">
-      <div class="toolbar">
-        <label>范围
-          <select id="scope"></select>
-        </label>
-        <label>顺序
-          <select id="order">
-            <option value="seq">按文档顺序</option>
-            <option value="shuffle">随机</option>
-          </select>
-        </label>
-        <label class="check" title="鼠标在单词上停留约半秒就朗读这个词">
-          <input type="checkbox" id="hover-speak"> 悬停发音
-        </label>
-        <label id="voice-wrap" hidden>声音
-          <select id="voice"></select>
-        </label>
+    <section id="view-practice" class="view" hidden>
+      <div class="runbar">
+        <span class="run-label" id="run-label"></span>
+        <div class="bar run-progress"><i id="run-progress"></i></div>
         <span class="counter" id="counter"></span>
+        <button class="btn small toggle" id="btn-auto" title="自动模式：放完标准发音自动录音、自动打分、达标自动下一句（A）">自动</button>
+        <button class="btn small" id="btn-exit" title="结束这一组，看总结">结束</button>
       </div>
 
       <article class="card" id="card">
         <div class="card-meta">
+          <span class="kind" id="kind"></span>
           <span id="section-label"></span>
           <span class="chip" id="category"></span>
-          <span class="chip status" id="status"></span>
+          <span class="chip stage" id="stage"></span>
+          <span class="combo" id="combo" hidden></span>
         </div>
         <h1 class="expression" id="expression">
           <span id="expression-text"></span>
           <button class="say" id="btn-expression" title="朗读整个表达（E）" aria-label="朗读整个表达">🔊</button>
         </h1>
         <div class="stress" id="stress"></div>
-        <div class="meaning" id="meaning"></div>
-        <div class="note" id="note"></div>
+        <div class="zh">
+          <button class="zh-toggle" id="btn-zh" title="显示 / 收起中文（T）">中文 <kbd>T</kbd></button>
+          <div class="zh-body" id="zh-body" hidden>
+            <div class="meaning" id="meaning"></div>
+            <div class="note" id="note"></div>
+          </div>
+        </div>
         <p class="sentence" id="sentence"></p>
+        <div class="next-step" id="next-step"></div>
         <div class="history" id="history"></div>
       </article>
+
+      <div class="auto-line" id="auto-line">
+        <span class="auto-state" id="auto-state"></span>
+        <div class="level" id="level" hidden><i id="level-bar"></i></div>
+      </div>
 
       <div class="controls">
         <button class="btn" id="btn-prev" title="上一句（←）">←</button>
         <button class="btn play" id="btn-play" title="播放 / 暂停（空格）">▶ 听</button>
-        <button class="btn" id="btn-stop" title="停止，下次从头播（Esc）">■</button>
+        <button class="btn" id="btn-stop" title="停止（Esc）">■</button>
         <button class="btn toggle" id="btn-slow" title="慢速（S）">慢速</button>
         <button class="btn record" id="btn-record" title="录音 / 停止（R）">● 录音</button>
         <button class="btn" id="btn-mine" title="回放我的录音（P）" disabled>回放我的</button>
@@ -72,20 +92,54 @@
         <p class="result-msg" id="result-msg"></p>
       </section>
 
-      <p class="keys">单词：点击或停留半秒发音 · 快捷键：空格 播放/暂停 · E 读表达 · Esc 停止 · R 录音/停止 · P 回放我的 · S 慢速 · ← → 切换</p>
+      <div class="settings">
+        <label class="check" title="鼠标在单词上停留约半秒就朗读这个词">
+          <input type="checkbox" id="hover-speak"> 悬停发音
+        </label>
+        <label class="check"><input type="checkbox" id="sound-fx"> 音效</label>
+        <label id="voice-wrap" hidden>声音 <select id="voice"></select></label>
+      </div>
+      <p class="keys">空格 播放/暂停 · R 录音/停止 · P 回放我的 · T 中文 · E 读表达 · S 慢速 · A 自动 · 回车 继续 · ← → 切换 · Esc 停止</p>
+    </section>
+
+    <!-- Summary -->
+    <section id="view-summary" class="view" hidden>
+      <div class="summary-head">
+        <h1 id="sum-title"></h1>
+        <p class="hint" id="sum-sub"></p>
+      </div>
+      <div class="stats" id="sum-stats"></div>
+      <div class="sum-block" id="sum-best" hidden></div>
+      <div class="sum-block" id="sum-ups" hidden></div>
+      <div class="sum-block" id="sum-badges" hidden></div>
+      <div class="sum-actions">
+        <button class="btn start" id="btn-sum-primary"></button>
+        <button class="btn" id="btn-sum-home">回首页</button>
+      </div>
     </section>
 
     <!-- Progress -->
     <section id="view-progress" class="view" hidden>
       <div class="stats" id="stats"></div>
+      <div class="map-head">
+        <h2>点亮地图</h2>
+        <div class="legend" id="legend2"></div>
+      </div>
+      <div class="map" id="progress-map"></div>
       <h2>按小节</h2>
+      <p class="hint">点一节，从头自由练习；练完会提示继续下一节。</p>
       <div class="sections" id="section-bars"></div>
+      <h2>成就</h2>
+      <div class="badges" id="badges"></div>
       <h2>高频问题词</h2>
       <p class="hint">点一个词，练习所有包含它的句子。</p>
       <div class="words" id="problem-words"></div>
     </section>
   </main>
 
+  <div class="celebrate" id="celebrate" hidden></div>
+  <canvas class="confetti" id="confetti"></canvas>
+  <div class="pops" id="pops"></div>
   <div class="toast" id="toast" hidden></div>
 
   <script src="{{ url_for('static', filename='app.js') }}" defer></script>
