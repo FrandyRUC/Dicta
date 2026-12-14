@@ -327,3 +327,4 @@ b.off { color: var(--bad); background: #fde8e1; border-radius: 3px; padding: 0 1
 .cleared summary { cursor: pointer; color: var(--good); font-weight: 600; }
 .cleared-words { margin-top: 8px; }
 .word.done { cursor: default; color: var(--muted); background: #f4f8f6; }
+.timing-line { display: block; margin-top: 4px; color: var(--ink); font-size: 13px; }

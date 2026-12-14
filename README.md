@@ -20,12 +20,28 @@ sentences you can now say smoothly.
 - **Small rewards**: sound and animation on a pass, a first-try combo counter, a bigger celebration on each stage up, a daily streak (one missed day in seven is forgiven), achievements, and a summary that replays your first and latest recording of the sentence you improved most
 - **Expression bank from Markdown**: reads your own notes (see `content/sample.md` for the format) and picks up edits when the file changes
 - **Natural model reading**: Azure or OpenAI neural voices, generated once per sentence and cached; click a word, or rest the pointer on it, to hear it alone; toggle slow speed. Without either key it falls back to the browser's voice
-- **Scoring**: with an OpenAI key, each recording is transcribed by OpenAI (only the sentence's technical terms are given as hints) and scored by which words were said, passing at 80; the browser's recogniser still detects the end of a sentence and is the fallback. With Azure Speech, pronunciation scores (accuracy, fluency, completeness, prosody). With neither, the browser's recogniser alone (Chrome or Safari)
+- **Scoring**: with Azure Speech (see below), Azure pronunciation assessment against the sentence: overall score, accuracy per sound (the sounds to watch are marked in the correct IPA), fluency (pace and where you paused), completeness, and intonation/rhythm (unexpected or missing pauses, flat intonation). Without Azure, an OpenAI or browser transcript decides which words were said; words heard as a similar-sounding word count as near misses, judged by dictionary phones, passing at 80
 - **Free practice**: any section from the progress page or the map; finishing a section offers the next one
 - **Problem-word drill**: words marked wrong in sentences are listed on the progress page; click one to drill words on their own (hear it, see its IPA, say it, two correct in a row clears it). Clicking any word in a sentence also shows its IPA. IPA comes from the CMU Pronouncing Dictionary (bundled in `vendor/cmudict`); words it lacks, like model names, are asked of the OpenAI model once. Cleared words leave the list until they go wrong in a sentence again. Small function words are left out, since missing them is usually the recogniser, not you
 - **Keyboard**: Enter start / carry on, Space play/pause, R record/stop, P replay mine, T Chinese, E read the expression, S slow, A automatic mode on/off, ← → move, Esc stop
 
 See `docs/PRD.md` for the plan: v0.3 adds intonation and rhythm scoring with pitch and waveform comparison, v0.4 adds recall mode and AI interview questions.
+
+## Azure pronunciation assessment (recommended for scoring)
+
+With an Azure Speech resource, every recording is scored by Azure's pronunciation assessment against the sentence: accuracy down to each sound, fluency, completeness, and prosody (intonation and rhythm). Without it, scoring falls back to speech-to-text (OpenAI, or the browser), which can only tell whether each word was said.
+
+1. In the Azure portal, create a **Speech** resource (under Azure AI services). Pick a region close to you, e.g. `westus2`.
+2. Open the resource's **Keys and Endpoint** page and copy **Key 1** and the **Location/Region**.
+3. Set them in `.env`, and keep the OpenAI voice for the model readings:
+   ```
+   AZURE_SPEECH_KEY=<key 1>
+   AZURE_SPEECH_REGION=westus2
+   TTS_PROVIDER=openai
+   ```
+4. Restart. The header shows **Azure 发音评估**. The key stays on the server; the page gets a short-lived token from `/api/speech-token`.
+
+Prosody assessment is only available for en-US, which is what Dicta uses.
 
 ## Quick start
 
