@@ -10,6 +10,7 @@ from config import Config
 from db import (ACHIEVEMENTS, STAGES, Store, achievement_info, build_session, check_achievements,
                 item_schedule, streak)
 from parser import parse_file, tokens
+from pronounce import Pronouncer
 from translate import TranslationError, Translator
 from tts import Speaker, TTSError
 
@@ -17,6 +18,7 @@ app = Flask(__name__)
 app.config.from_object(Config)
 store = Store(Config.DATABASE, Config.TIMEZONE)
 translator = Translator(Config, store)
+pronouncer = Pronouncer(Config, store)
 speaker = Speaker(Config)
 
 _content_cache = {"mtime": None, "sections": [], "items": [], "speakable": set()}
@@ -371,6 +373,23 @@ def api_translation(item_id):
     except TranslationError as exc:
         app.logger.warning("translation failed: %s", exc)
         return jsonify(error=f"translation failed: {exc}"), 502
+
+
+@app.route("/api/ipa/<word>")
+@login_required
+def api_ipa(word):
+    """IPA of one word: from the CMU dictionary, else made once by the model."""
+    word = word.strip()
+    if not word or len(word) > 40 or not re.fullmatch(r"[A-Za-z0-9'’\-]+", word):
+        return jsonify(error="bad word"), 400
+    try:
+        found = pronouncer.ipa(word)
+    except TranslationError as exc:
+        app.logger.warning("IPA failed for %s: %s", word, exc)
+        return jsonify(error=f"IPA failed: {exc}"), 502
+    if not found:
+        return jsonify(error="not in the dictionary and no model configured"), 404
+    return jsonify(found)
 
 
 @app.route("/api/speech-token")

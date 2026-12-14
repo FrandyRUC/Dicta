@@ -529,13 +529,24 @@ function startFree(sectionNumber, startId) {
   startSession({ mode: "free", section: sectionNumber, queue, pos });
 }
 
-/* Drill problem words one at a time, from `fromWord` down the list. */
+/* Drill all problem words one at a time, starting at `fromWord`. */
 function startDrill(fromWord) {
   const words = state.problemWords || [];
   const at = Math.max(0, words.indexOf(fromWord));
-  const queue = words.slice(at).map((w) => ({ id: "w:" + w, word: w, kind: "drill" }));
+  // from the clicked word to the end, then the ones before it
+  const queue = [...words.slice(at), ...words.slice(0, at)].map((w) => ({ id: "w:" + w, word: w, kind: "drill" }));
   if (!queue.length) return;
   startSession({ mode: "drill", queue, pos: 0, reps: new Map() });
+}
+
+/* IPA of a word, fetched once. */
+const ipaCache = new Map();
+function loadIpa(word) {
+  const key = norm(word);
+  if (!ipaCache.has(key)) {
+    ipaCache.set(key, api(`/api/ipa/${encodeURIComponent(word)}`).then((r) => r.ipa).catch(() => null));
+  }
+  return ipaCache.get(key);
 }
 
 /* A problem word dressed as a practice item, with the sentences it comes from. */
@@ -712,6 +723,9 @@ function renderWordCard(item) {
   const s = state.session;
   $("section-label").textContent = s.pos < s.main ? `${s.pos + 1} / ${s.main}` : "再练一遍";
   $("drill-word").textContent = item.word;
+  const ipaEl = $("drill-ipa");
+  ipaEl.textContent = "";
+  loadIpa(item.word).then((ipa) => { if (current() === item) ipaEl.textContent = ipa || ""; });
   if (s.reps) s.reps.set(norm(item.word), 0);
   renderReps(item);
   const re = new RegExp(`(^|[^A-Za-z0-9'’-])(${item.word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})(?=[^A-Za-z0-9'’-]|$)`, "gi");
@@ -757,7 +771,10 @@ function renderWords(el, text, keys, problems) {
     if (keys && keys.has(stem(part))) span.classList.add("key");
     if (problems && problems.has(wi)) span.classList.add("bad");
     span.title = "点击或停留单独听";
-    span.addEventListener("click", () => { cancelHover(); cancelAuto(); speak(part, "word"); });
+    span.addEventListener("click", () => {
+      cancelHover(); cancelAuto(); speak(part, "word");
+      loadIpa(part).then((ipa) => { if (ipa) toast(`${part}  ${ipa}`, 3000); });
+    });
     span.addEventListener("mouseenter", () => scheduleHover(part, span));
     span.addEventListener("mouseleave", cancelHover);
     el.appendChild(span);
@@ -980,6 +997,7 @@ function watchLevel(rec) {
     for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
     const rms = Math.sqrt(sum / buf.length);
     const r = vad.step(rms, performance.now());
+    if (r.spoke) rec.vadSpoke = true;
     $("level-bar").style.width = `${Math.min(100, rms * 600)}%`;
     $("level").classList.toggle("voice", !!r.loud);
     if (state.auto) {
@@ -1228,9 +1246,18 @@ async function assessBrowser(rec) {
     return null;
   }
   await Promise.race([rec.recogDone, sleep(1500)]);
+  // A single short word often gets no result until a second or two after
+  // stopping; keep waiting a little longer when nothing has come yet.
+  if (!heardText(rec).trim()) await Promise.race([rec.recogDone, sleep(3000)]);
   const m = matchSentence(rec.item.example, heardText(rec));
   if (!m.heard.length) {
-    return { engine: "browser", score: 0, problems: new Set(), problemWords: [], noSpeech: true, message: "没听到声音，再试一次。这次不记成绩。" };
+    const spoke = rec.vad && rec.vadSpoke;
+    return {
+      engine: "browser", score: 0, problems: new Set(), problemWords: [], noSpeech: true,
+      message: spoke
+        ? "录到了声音，但浏览器没识别出文字（单个短词时常这样）。这次不记成绩，再说一次，可以稍微慢一点、清楚一点。"
+        : "没听到声音，再试一次。这次不记成绩。",
+    };
   }
   const score = Math.round((m.said.size / m.n) * 100);
   const problemUnits = new Set([...Array(m.n).keys()].filter((i) => !m.said.has(i)));

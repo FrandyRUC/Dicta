@@ -196,3 +196,39 @@ def test_word_drill_clears_problem_word(client):
 
     assert client.post("/api/word-attempts", json={"word": "<b>", "score": 50}).status_code == 400
     assert client.post("/api/word-attempts", json={"word": "ok", "score": 500}).status_code == 400
+
+
+def test_ipa_from_dictionary_and_model(client, monkeypatch):
+    import app as app_module
+    r = client.get("/api/ipa/obligation").get_json()
+    assert r == {"ipa": "/ˌɑːbləˈɡeɪʃən/", "source": "cmu"}
+    assert client.get("/api/ipa/ran").get_json()["ipa"] == "/ræn/"
+
+    # a model name the dictionary does not have: asked once, then kept
+    calls = []
+
+    def fake(text, key, model, instructions):
+        calls.append(text)
+        return "/ˈdiːp ˌefˈem/"
+
+    monkeypatch.setattr(app_module.Config, "OPENAI_API_KEY", "")
+    assert client.get("/api/ipa/DeepFM").status_code == 404
+    monkeypatch.setattr(app_module.Config, "OPENAI_API_KEY", "sk-test")
+    monkeypatch.setattr(app_module.pronouncer, "call", fake)
+    for _ in range(2):
+        assert client.get("/api/ipa/DeepFM").get_json() == {"ipa": "/ˈdiːp ˌefˈem/", "source": "model"}
+    assert calls == ["DeepFM"]
+    assert client.get("/api/ipa/a%20b").status_code == 400
+    assert client.get("/api/ipa/a$b").status_code == 400
+
+
+def test_arpabet_to_ipa():
+    from pronounce import Dictionary, arpabet_to_ipa
+    d = Dictionary()
+    expect = {
+        "ran": "ræn", "obligation": "ˌɑːbləˈɡeɪʃən", "ablation": "əˈbleɪʃən",
+        "accessed": "ˈæksest", "immediate": "ɪˈmiːdiət", "unexpected": "ˌʌnɪkˈspektɪd",
+        "metrics": "ˈmetrɪks", "skew": "skjuː", "computer": "kəmˈpjuːtɚ", "evaluate": "ɪˈvæljueɪt",
+    }
+    for word, ipa in expect.items():
+        assert arpabet_to_ipa(d.phones(word)) == ipa, word
