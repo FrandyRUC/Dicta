@@ -240,3 +240,16 @@ v0.2 用录音开头 350 ms 里**最大**的音量当底噪。用户一开口就
 这只是在识别结果上做的补救，真正的音素级评分是第二步（Azure 发音评估）。
 
 **问题词分三块**（`Store.word_states`，进度页）：待练（没练过，或者休息期满了）、练过没过（按没过的天数歇 1/2/4/7 天，显示下次的日期，变浅）、最近过关（14 天内过关、之后没在句子里再错的，默认收起）。每次只练待练里的 10 个；练完的总结写明过了几个、几个过几天再练。句子一组练完后顺手练的 4 个词，也只从待练里挑。
+
+### 8.16 Azure 发音评估（第二、三步）
+
+配置了 `AZURE_SPEECH_KEY`/`AZURE_SPEECH_REGION` 后，评分改用 Azure 发音评估（浏览器里的 Speech SDK，令牌来自 `/api/speech-token`，密钥不离开服务器）。
+
+- 配置：`PronunciationAssessmentConfig.fromJSON`，百分制，音素粒度，**音素用 IPA**，句子开 miscue（检测漏读和多读）和韵律评估（只支持 en-US）。单个词不开这两项。
+- 结果解析放在 `static/azure.js` 的 `analyzeAzure`（不依赖页面和 SDK，`tests/azure_test.js` 用仿真的结果测试）：
+  - 总分：句子用 PronScore（Azure 综合了准确度、流利度、完整度、韵律），单个词用 AccuracyScore。
+  - 问题词：读错（Mispronunciation）、漏读（Omission）或准确度低于 60。每个问题词用 Azure 的 IPA 音素标出要注意的音（低于 60 的音，至少标最弱的一个）。
+  - 流利度说明：用每个词的 Offset/Duration 算语速（词/分），超过 0.5 秒的间隔记为停顿，并说明停在哪个词前。
+  - 语调节奏说明：Azure 词级韵律反馈里的 UnexpectedBreak（不该停却停了）、MissingBreak（该停却没停）、Monotone（语调偏平）。
+- 分项显示为：发音准确、流利度、完整度、语调节奏。
+- Azure 也不是完全准确，对单词和音素的评估也会有偏差。所以"不确定就不判错"的原则保持不变；以后可以用自建的音素模型和它对照。

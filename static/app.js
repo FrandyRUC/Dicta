@@ -1482,16 +1482,18 @@ async function assessAzure(blob, item) {
   push.close();
 
   const speechConfig = SDK.SpeechConfig.fromAuthorizationToken(token, region);
-  speechConfig.speechRecognitionLanguage = "en-US";
+  speechConfig.speechRecognitionLanguage = "en-US";       // prosody assessment is en-US only
   speechConfig.setProperty(SDK.PropertyId.Speech_SegmentationSilenceTimeoutMs, "2000");
   const recognizer = new SDK.SpeechRecognizer(speechConfig, SDK.AudioConfig.fromStreamInput(push));
-  const pa = new SDK.PronunciationAssessmentConfig(
-    item.example,
-    SDK.PronunciationAssessmentGradingSystem.HundredMark,
-    SDK.PronunciationAssessmentGranularity.Phoneme,
-    true,
-  );
-  pa.enableProsodyAssessment = true;
+  // phonemes in IPA, so the sounds to watch can be shown as they are written
+  const pa = SDK.PronunciationAssessmentConfig.fromJSON(JSON.stringify({
+    referenceText: item.example,
+    gradingSystem: "HundredMark",
+    granularity: "Phoneme",
+    phonemeAlphabet: "IPA",
+    enableMiscue: !item.isWord,
+  }));
+  if (!item.isWord) pa.enableProsodyAssessment = true;
   pa.applyTo(recognizer);
 
   const result = await new Promise((resolve, reject) => {
@@ -1504,36 +1506,29 @@ async function assessAzure(blob, item) {
   if (result.reason !== SDK.ResultReason.RecognizedSpeech) {
     return { engine: "azure", score: 0, problems: new Set(), problemWords: [], noSpeech: true, message: "没识别到语音，再试一次。这次不记成绩。" };
   }
-  const pr = SDK.PronunciationAssessmentResult.fromResult(result);
-  const words = (pr.detailResult && pr.detailResult.Words) || [];
+  let detail = null;
+  try {
+    const json = JSON.parse(result.properties.getProperty(SDK.PropertyId.SpeechServiceResponse_JsonResult));
+    detail = (json.NBest || [])[0] || null;
+  } catch { /* fall back to the SDK's own view below */ }
+  if (!detail) detail = SDK.PronunciationAssessmentResult.fromResult(result).detailResult;
 
-  const target = units(item.example);
-  const assessed = words.filter((w) => (w.PronunciationAssessment || {}).ErrorType !== "Insertion");
-  // compared the same way as the browser path; owner[k] = the Azure word unit k came from
-  const azUnits = [], owner = [];
-  assessed.forEach((w, k) => {
-    for (const u of tokenUnits(w.Word.replace(/[^A-Za-z0-9'’\-]/g, ""))) { azUnits.push(u); owner.push(k); }
-  });
-  const problemUnits = new Set();
-  const pairs = lcsMatch(target, azUnits);
-  for (let ti = 0; ti < target.length; ti++) {
-    if (!pairs.has(ti)) { problemUnits.add(ti); continue; }
-    const pa2 = assessed[owner[pairs.get(ti)]].PronunciationAssessment || {};
-    const bad = (pa2.ErrorType && pa2.ErrorType !== "None") || (pa2.AccuracyScore ?? 100) < 60;
-    if (bad) problemUnits.add(ti);
-  }
-
-  const r2 = (x) => (typeof x === "number" && !Number.isNaN(x) ? Math.round(x) : null);
-  return {
+  const a = analyzeAzure(item.example, detail, !!item.isWord);
+  const out = {
     engine: "azure",
-    score: r2(pr.pronunciationScore) ?? 0,
-    accuracy: r2(pr.accuracyScore),
-    fluency: r2(pr.fluencyScore),
-    completeness: r2(pr.completenessScore),
-    prosody: r2(pr.prosodyScore),
-    ...mapUnitProblems(item.example, problemUnits),
-    message: "红色的词读得不准或漏读了，点它可以单独听。",
+    score: a.score,
+    accuracy: a.accuracy,
+    fluency: a.fluency,
+    completeness: a.completeness,
+    prosody: a.prosody,
+    heard: detail && (detail.Lexical || detail.Display) || "",
+    focus: a.focus,
+    timingLines: item.isWord ? null : describeTiming(a.timing),
+    ...mapUnitProblems(item.example, a.problemUnits),
+    message: a.focus.size ? "红色的词读得不准，下面标出了要注意的音；点词可以单独听。" : "",
   };
+  if (item.isWord && a.focus.size) out.segments = a.focus.get(0).segments;
+  return out;
 }
 
 /* ---------- results ---------- */
@@ -1569,16 +1564,33 @@ function showError(msg) {
 function showResult(item, r) {
   $("result").hidden = false;
   const big = $("score-big");
-  big.textContent = r.score;
-  big.dataset.band = band(r.score);
+  // not judged (nothing recognised, or nothing it could be checked against):
+  // no score, so no 0 on the screen
+  big.textContent = r.noSpeech ? "—" : r.score;
+  big.dataset.band = r.noSpeech ? "" : band(r.score);
   big.classList.remove("pop-in"); void big.offsetWidth; big.classList.add("pop-in");
-  const subs = [["准确度", r.accuracy], ["流利度", r.fluency], ["完整度", r.completeness], ["韵律", r.prosody]]
+  const subs = [["发音准确", r.accuracy], ["流利度", r.fluency], ["完整度", r.completeness], ["语调节奏", r.prosody]]
     .filter(([, v]) => v !== null && v !== undefined);
   $("subscores").innerHTML = subs.map(([label, v]) =>
     `<div class="sub"><span>${label}</span><div class="bar"><i style="width:${v}%" data-band="${band(v)}"></i></div><b>${v}</b></div>`,
   ).join("");
   $("result-msg").textContent = r.message || "";
   if (r.segments && item.isWord && item === current()) $("drill-ipa").innerHTML = ipaHtml(r.segments);
+  if (r.focus && r.focus.size && !item.isWord) {
+    const f = document.createElement("span");
+    f.className = "near-list";
+    f.innerHTML = "要注意的音：" + [...r.focus.values()].slice(0, 4).map((c) =>
+      `<span class="near-item">${escapeHtml(c.word)} ${ipaHtml(c.segments)}</span>`).join("　");
+    $("result-msg").appendChild(f);
+  }
+  if (r.timingLines) {
+    for (const line of r.timingLines) {
+      const l = document.createElement("span");
+      l.className = "timing-line";
+      l.textContent = line;
+      $("result-msg").appendChild(l);
+    }
+  }
   if (r.near && r.near.size) {
     const n = document.createElement("span");
     n.className = "near-list";
@@ -2063,8 +2075,8 @@ async function init() {
   const eng = $("engine");
   if (state.engine === "azure") {
     loadAzureSdk();
-    eng.textContent = "Azure 评分";
-    eng.title = "发音评分来自 Azure 发音评估";
+    eng.textContent = "Azure 发音评估";
+    eng.title = "Azure 发音评估：音素级准确度、流利度、完整度、语调节奏（韵律）";
   } else {
     eng.textContent = state.stt === "openai" ? "OpenAI 识别评分" : "简易评分";
     eng.title = state.stt === "openai"

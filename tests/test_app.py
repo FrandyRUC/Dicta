@@ -351,3 +351,10 @@ def test_word_states_due_resting_cleared(client, monkeypatch):
     monkeypatch.setattr(app_module.store, "now", lambda: tomorrow)
     w = client.get("/api/progress").get_json()["words"]
     assert {x["word"] for x in w["due"]} == {"metrics", "rolled"}
+
+
+def test_static_files_carry_a_version(client):
+    html = client.get("/").get_data(as_text=True)
+    import re
+    links = re.findall(r'(?:src|href)="(/static/[^"]+)"', html)
+    assert links and all("?v=" in x for x in links), links
