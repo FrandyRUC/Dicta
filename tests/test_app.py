@@ -203,6 +203,7 @@ def test_ipa_from_dictionary_and_model(client, monkeypatch):
     r = client.get("/api/ipa/obligation").get_json()
     assert r == {"ipa": "/ˌɑːbləˈɡeɪʃən/", "source": "cmu"}
     assert client.get("/api/ipa/ran").get_json()["ipa"] == "/ræn/"
+    assert client.get("/api/ipa/high-order").get_json() == {"ipa": "/haɪˈɔːrdɚ/", "source": "cmu"}
 
     # a model name the dictionary does not have: asked once, then kept
     calls = []
@@ -320,13 +321,17 @@ def test_heard_text_and_word_recording_kept(client):
 
 def test_compare_marks_the_sound_that_was_off(client):
     r = client.post("/api/compare", json={"pairs": [["metrics", "matrix"], ["rolled", "Road."],
-                                                    ["engagement", "arrangement"], ["DeepFM", "deep"], ["x y", "z"]]})
+                                                    ["engagement", "arrangement"], ["DeepFM", "deep"], ["x$y", "z"],
+                                                    ["high-order", "High odor."], ["long-term", "long term"]]})
     res = r.get_json()["results"]
     bad = lambda x: [s["text"] for s in x["segments"] if s["bad"]]
     assert res[0]["near"] and bad(res[0]) == ["e"] and not res[0]["short"]
     assert res[1]["near"] and bad(res[1]) == ["l"]
     assert not res[2]["near"] and res[2]["distance"] == 4
     assert res[3] is None and res[4] is None
+    # hyphenated words are compared part by part: order heard as odor
+    assert res[5]["near"] and bad(res[5]) == ["ˈɔː", "r"]
+    assert res[6]["distance"] == 0
     assert client.post("/api/compare", json={"pairs": [["a"]]}).status_code == 400
 
 
