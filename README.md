@@ -54,9 +54,10 @@ AZURE_SPEECH_REGION=westus2
 | `SECRET_KEY` | `dev-dicta` | Session signing key; set it when a password is used |
 | `AZURE_SPEECH_KEY` / `AZURE_SPEECH_REGION` | empty | Azure Speech resource: pronunciation scoring and neural voices |
 | `AZURE_TTS_VOICE` | `en-US-AvaMultilingualNeural` | Azure voice for the model reading |
-| `OPENAI_API_KEY` | empty | OpenAI text-to-speech, used when Azure is not set |
+| `OPENAI_API_KEY` | empty | OpenAI text-to-speech (used when Azure is not set) and sentence translation |
 | `OPENAI_TTS_MODEL` / `OPENAI_TTS_VOICE` | `gpt-4o-mini-tts` / `alloy` | OpenAI model and voice |
 | `OPENAI_TTS_WORD_MODEL` | `tts-1-hd` | Model for single words, which it says more cleanly in isolation |
+| `OPENAI_TEXT_MODEL` | `gpt-6-luna` | Translates each example sentence into Chinese, once (Responses API) |
 | `TTS_PROVIDER` | `auto` | `auto`, `azure`, `openai` or `browser` |
 | `AUDIO_DIR` | `data/audio` | Cache of generated readings |
 | `PASS_SCORE` | `85` | A recording at or above this passes (`MASTERY_SCORE` still works) |
