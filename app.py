@@ -1,12 +1,14 @@
 import functools
 import hmac
+import re
 import urllib.error
 import urllib.request
 
 from flask import Flask, jsonify, redirect, render_template, request, send_file, session, url_for
 
 from config import Config
-from db import Store, item_status
+from db import (ACHIEVEMENTS, STAGES, Store, achievement_info, build_session, check_achievements,
+                item_schedule, streak)
 from parser import parse_file, tokens
 from tts import Speaker, TTSError
 
@@ -76,29 +78,56 @@ def index():
     return render_template("index.html")
 
 
+def item_view(item, stat, today):
+    return {
+        **item,
+        **item_schedule(stat, today),
+        "attempts": stat["attempts"] if stat else 0,
+        "best": round(stat["best"]) if stat else None,
+        "last": round(stat["last"]) if stat else None,
+    }
+
+
+def current_streak():
+    return streak(store.done_days(), store.today())
+
+
 @app.route("/api/items")
 @login_required
 def api_items():
     sections, items = load_content()
-    stats = store.item_stats(Config.MASTERY_SCORE)
-    now = store.now()
-    out = []
-    for item in items:
-        s = stats.get(item["id"])
-        out.append({
-            **item,
-            "status": item_status(s, Config.MASTERY_DAYS, Config.REVIEW_AFTER_DAYS, now),
-            "attempts": s["attempts"] if s else 0,
-            "best": round(s["best"]) if s else None,
-            "last": round(s["last"]) if s else None,
-        })
+    stats = store.item_stats(Config.PASS_SCORE)
+    today = store.today()
     return jsonify(
         sections=sections,
-        items=out,
+        items=[item_view(i, stats.get(i["id"]), today) for i in items],
         engine="azure" if azure_enabled() else "browser",
         tts=speaker.provider,
         tts_version=speaker.version,
-        mastery={"score": Config.MASTERY_SCORE, "days": Config.MASTERY_DAYS},
+        pass_score=Config.PASS_SCORE,
+        stages=STAGES,
+    )
+
+
+@app.route("/api/today")
+@login_required
+def api_today():
+    """Today's practice queue, streak and how today went so far."""
+    _, items = load_content()
+    stats = store.item_stats(Config.PASS_SCORE)
+    today = store.today()
+    try:
+        extra = max(0, min(int(request.args.get("extra", 0)), 100))
+    except ValueError:
+        extra = 0
+    session_ = build_session(items, stats, today, Config.NEW_PER_DAY,
+                             Config.SESSION_SIZE, extra)
+    return jsonify(
+        **session_,
+        day=today.isoformat(),
+        done=today in store.done_days(),
+        streak=current_streak(),
+        attempts_today=store.today_count(),
     )
 
 
@@ -111,12 +140,22 @@ def _number(value, low=0.0, high=100.0):
     return value
 
 
+def _unlock_new():
+    """Check achievements and return the ones unlocked just now, with titles."""
+    sections, items = load_content()
+    stats = store.item_stats(Config.PASS_SCORE)
+    keys = check_achievements(items, stats, store.attempt_count(), current_streak())
+    return [achievement_info(k, sections) for k in sorted(store.unlock(keys))]
+
+
 @app.route("/api/attempts", methods=["POST"])
 @login_required
 def api_attempt():
     data = request.get_json(silent=True) or {}
     _, items = load_content()
-    if data.get("item_id") not in {i["id"] for i in items}:
+    by_id = {i["id"]: i for i in items}
+    item = by_id.get(data.get("item_id"))
+    if item is None:
         return jsonify(error="unknown item"), 400
     if data.get("engine") not in ("azure", "browser"):
         return jsonify(error="unknown engine"), 400
@@ -128,33 +167,139 @@ def api_attempt():
     if fields["score"] is None:
         return jsonify(error="score required"), 400
     words = [str(w)[:40] for w in (data.get("problem_words") or [])][:50]
-    store.add_attempt(data["item_id"], data["engine"], problem_words=words, **fields)
-    return jsonify(ok=True)
+    today = store.today()
+    before = item_schedule(store.item_stats(Config.PASS_SCORE).get(item["id"]), today)["stage"]
+    store.add_attempt(item["id"], data["engine"], problem_words=words, **fields)
+    stat = store.item_stats(Config.PASS_SCORE).get(item["id"])
+    return jsonify(
+        ok=True,
+        item=item_view(item, stat, today),
+        stage_before=before,
+        achievements=_unlock_new(),
+    )
+
+
+@app.route("/api/day-done", methods=["POST"])
+@login_required
+def api_day_done():
+    """The round of today's practice was finished."""
+    store.mark_day_done()
+    return jsonify(streak=current_streak(), achievements=_unlock_new())
+
+
+_AUDIO_TYPES = {"audio/webm": "webm", "audio/ogg": "ogg", "audio/mp4": "m4a",
+                "audio/mpeg": "mp3", "audio/wav": "wav", "audio/x-wav": "wav"}
+_MAX_RECORDING = 3 * 1024 * 1024
+
+
+@app.route("/api/recordings", methods=["POST"])
+@login_required
+def api_save_recording():
+    """Keep the first and the latest recording of a sentence."""
+    _, items = load_content()
+    item_id = request.form.get("item_id", "")
+    if item_id not in {i["id"] for i in items} or not re.fullmatch(r"[0-9a-f]{10}(-\d+)?", item_id):
+        return jsonify(error="unknown item"), 400
+    f = request.files.get("audio")
+    if f is None:
+        return jsonify(error="audio required"), 400
+    mime = (f.mimetype or "").split(";")[0].strip().lower()
+    ext = _AUDIO_TYPES.get(mime)
+    if not ext:
+        return jsonify(error="unsupported audio type"), 400
+    blob = f.read(_MAX_RECORDING + 1)
+    if not blob or len(blob) > _MAX_RECORDING:
+        return jsonify(error="recording empty or too large"), 400
+    try:
+        score = _number(request.form.get("score"))
+    except (TypeError, ValueError):
+        return jsonify(error="score must be 0-100"), 400
+    folder = Config.RECORDINGS_DIR / item_id
+    folder.mkdir(parents=True, exist_ok=True)
+    kinds = ["latest"] if store.recording(item_id, "first") else ["first", "latest"]
+    for kind in kinds:
+        name = f"{kind}.{ext}"
+        for old in folder.glob(f"{kind}.*"):
+            old.unlink()
+        (folder / name).write_bytes(blob)
+        store.save_recording(item_id, kind, name, mime, score)
+    return jsonify(ok=True, saved=kinds)
+
+
+@app.route("/api/recordings/<item_id>/<kind>")
+@login_required
+def api_get_recording(item_id, kind):
+    if kind not in ("first", "latest"):
+        return jsonify(error="unknown kind"), 404
+    rec = store.recording(item_id, kind)
+    if not rec:
+        return jsonify(error="no recording"), 404
+    path = Config.RECORDINGS_DIR / item_id / rec["filename"]
+    if not path.is_file():
+        return jsonify(error="no recording"), 404
+    resp = send_file(path, mimetype=rec["mime"], conditional=True, etag=True)
+    resp.headers["Cache-Control"] = "private, no-cache"
+    return resp
+
+
+@app.route("/api/summary")
+@login_required
+def api_summary():
+    """How today went: sentences practised, passed, and the biggest improvement."""
+    _, items = load_content()
+    by_id = {i["id"]: i for i in items}
+    stats = store.item_stats(Config.PASS_SCORE)
+    today = store.today()
+    iso = today.isoformat()
+    practised = [i for i in items if (stats.get(i["id"]) or {}).get("days", set()) & {iso}]
+    passed = [i for i in practised if iso in stats[i["id"]]["good_days"]]
+    best = None
+    for item_id, recs in store.recordings().items():
+        first, latest = recs.get("first"), recs.get("latest")
+        if not first or not latest or latest["day"] != iso or item_id not in by_id:
+            continue
+        if first["score"] is None or latest["score"] is None:
+            continue
+        gain = latest["score"] - first["score"]
+        if gain > 0 and (best is None or gain > best["gain"]):
+            best = {"item": by_id[item_id], "gain": round(gain),
+                    "first_score": round(first["score"]), "first_day": first["day"],
+                    "latest_score": round(latest["score"])}
+    return jsonify(
+        practised=len(practised),
+        passed=len(passed),
+        attempts=store.today_count(),
+        minutes=store.today_span_minutes(),
+        streak=current_streak(),
+        best=best,
+    )
 
 
 @app.route("/api/progress")
 @login_required
 def api_progress():
     sections, items = load_content()
-    stats = store.item_stats(Config.MASTERY_SCORE)
-    now = store.now()
-    by_section = {s["number"]: {**s, "total": 0, "mastered": 0, "practised": 0}
+    stats = store.item_stats(Config.PASS_SCORE)
+    today = store.today()
+    by_section = {s["number"]: {**s, "total": 0, "stages": [0] * len(STAGES)}
                   for s in sections}
-    totals = {"total": 0, "mastered": 0, "practised": 0, "review": 0}
+    totals = {"total": 0, "stages": [0] * len(STAGES), "due": 0}
     for item in items:
-        st = item_status(stats.get(item["id"]), Config.MASTERY_DAYS,
-                         Config.REVIEW_AFTER_DAYS, now)
-        sec = by_section[item["section"]]
-        for bucket in (sec, totals):
+        sched = item_schedule(stats.get(item["id"]), today)
+        for bucket in (by_section[item["section"]], totals):
             bucket["total"] += 1
-            bucket["mastered"] += st in ("mastered", "review")
-            bucket["practised"] += st != "new"
-        totals["review"] += st == "review"
+            bucket["stages"][sched["stage"]] += 1
+        totals["due"] += sched["due"] and not sched["attempted_today"]
+    unlocked = store.achievements()
     return jsonify(
         totals=totals,
         sections=list(by_section.values()),
         problem_words=[{"word": w, "count": c} for w, c in store.problem_words()],
         today=store.today_count(),
+        streak=current_streak(),
+        achievements=[{**achievement_info(k, sections), "unlocked_at": v["unlocked_at"]}
+                      for k, v in sorted(unlocked.items(), key=lambda kv: kv[1]["unlocked_at"])],
+        achievements_total=len(ACHIEVEMENTS) + len(sections),
     )
 
 

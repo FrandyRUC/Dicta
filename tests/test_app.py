@@ -7,6 +7,7 @@ import pytest
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("DATABASE", str(tmp_path / "t.db"))
+    monkeypatch.setenv("RECORDINGS_DIR", str(tmp_path / "rec"))
     monkeypatch.delenv("DICTA_PASSWORD", raising=False)
     monkeypatch.delenv("AZURE_SPEECH_KEY", raising=False)
     import config
@@ -21,21 +22,24 @@ def test_items_and_attempt_flow(client):
     data = client.get("/api/items").get_json()
     assert data["engine"] == "browser"
     item = data["items"][0]
-    assert item["status"] == "new"
+    assert item["stage"] == 0
 
     r = client.post("/api/attempts", json={
         "item_id": item["id"], "engine": "browser", "score": 90,
         "problem_words": ["Architecture"],
     })
     assert r.status_code == 200
+    body = r.get_json()
+    assert body["stage_before"] == 0 and body["item"]["stage"] == 1
+    assert [a["key"] for a in body["achievements"]] == ["first_pass"]
 
     again = {i["id"]: i for i in client.get("/api/items").get_json()["items"]}[item["id"]]
     assert again["attempts"] == 1 and again["best"] == 90
-    # one good day is not enough for "mastered"
-    assert again["status"] == "learning"
+    # passing on one day is stage 1; a second day is needed for stage 2
+    assert again["stage"] == 1 and again["passed_today"]
 
     progress = client.get("/api/progress").get_json()
-    assert progress["totals"]["practised"] == 1
+    assert progress["totals"]["stages"][1] == 1
     assert progress["problem_words"] == [{"word": "architecture", "count": 1}]
     assert progress["today"] == 1
 
@@ -66,3 +70,47 @@ def test_password_gate(tmp_path, monkeypatch):
     c.post("/login", data={"password": "secret"})
     assert c.get("/api/items").status_code == 200
     os.environ.pop("DICTA_PASSWORD", None)
+
+
+def test_today_queue_and_day_done(client):
+    items = client.get("/api/items").get_json()["items"]
+    today = client.get("/api/today").get_json()
+    assert today["done"] is False and today["streak"] == 0
+    # the sample is small: every sentence is new, top 25 first
+    assert today["counts"]["new"] == min(8, len(items))
+    first = today["queue"][0]["id"]
+    client.post("/api/attempts", json={"item_id": first, "engine": "browser", "score": 50})
+    again = client.get("/api/today").get_json()
+    # tried today: not offered again today, and it used one of today's new slots
+    assert first not in [q["id"] for q in again["queue"]]
+    assert again["counts"]["new"] == today["counts"]["new"] - 1
+    more = client.get("/api/today?extra=8").get_json()
+    assert more["counts"]["new"] == min(15, len(items) - 1)
+
+    r = client.post("/api/day-done").get_json()
+    assert r["streak"] == 1
+    assert client.get("/api/today").get_json()["done"] is True
+
+
+def test_recordings_keep_first_and_latest(client):
+    item_id = client.get("/api/items").get_json()["items"][0]["id"]
+    import io
+
+    def upload(data, score):
+        return client.post("/api/recordings", data={
+            "item_id": item_id, "score": str(score),
+            "audio": (io.BytesIO(data), "a.webm", "audio/webm"),
+        }, content_type="multipart/form-data")
+
+    assert upload(b"one", 40).get_json()["saved"] == ["first", "latest"]
+    assert upload(b"two", 92).get_json()["saved"] == ["latest"]
+    assert client.get(f"/api/recordings/{item_id}/first").data == b"one"
+    assert client.get(f"/api/recordings/{item_id}/latest").data == b"two"
+    assert client.get(f"/api/recordings/{item_id}/other").status_code == 404
+    bad = client.post("/api/recordings", data={
+        "item_id": "../x", "audio": (io.BytesIO(b"x"), "a.webm", "audio/webm")},
+        content_type="multipart/form-data")
+    assert bad.status_code == 400
+
+    summary = client.get("/api/summary").get_json()
+    assert summary["best"]["gain"] == 52 and summary["best"]["item"]["id"] == item_id

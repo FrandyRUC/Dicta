@@ -9,18 +9,19 @@ sentences you can now say smoothly.
 
 ## Features
 
+- **One button a day**: "开始今天的练习" builds today's round: sentences due for review, up to 8 new ones (top 25 first, then high priority, then the rest; never back to the start), then ones not yet passed. A round ends on a summary page instead of looping
+- **Hands-free loop**: the model reading plays, recording starts by itself, stops after a one-second pause, is scored, and a pass moves on; a miss gets one more listen-and-try, then comes back a few sentences later
+- **Stages instead of statuses**: ☆ new → ★ read once (passed one day) → ★★ said smoothly (passed again on a later day). Every card says what the next step is. Reviews come back after 1, 3, 7, 14, then 30 days
+- **Translation folded away**: the Chinese meaning shows only when you press T
+- **Light the map**: every sentence is a tile that turns from grey to gold as it moves up the stages
+- **Small rewards**: sound and animation on a pass, a first-try combo counter, a bigger celebration on each stage up, a daily streak (one missed day in seven is forgiven), achievements, and a summary that replays your first and latest recording of the sentence you improved most
 - **Expression bank from Markdown**: reads your own notes (see `content/sample.md` for the format) and picks up edits when the file changes
-- **Natural model reading**: Azure or OpenAI neural voices, generated once per sentence and cached; click a word, or rest the pointer on it for about half a second, to hear it alone (hover can be switched off; it never fires while recording or during the full-sentence reading); toggle slow speed. Without either key it falls back to the browser's voice, with a voice picker
-- **Record and replay**: compare your recording with the model reading
-- **Pronunciation scoring**:
-  - with Azure Speech configured: overall, accuracy, fluency, completeness and prosody scores, with mispronounced or skipped words marked
-  - without it: a rough score from the browser's speech recognition (Chrome or Safari), which only checks whether each word was understood
-- **Progress**: "said smoothly" count per section, recurring problem words, review queue
-- **Scopes**: top 25, high priority, not yet smooth, due for review, by section, or every sentence containing a problem word
-- **Keyboard**: Space play/pause, Esc stop, E read the expression, R record/stop, P replay mine, S slow, ← → move
+- **Natural model reading**: Azure or OpenAI neural voices, generated once per sentence and cached; click a word, or rest the pointer on it, to hear it alone; toggle slow speed. Without either key it falls back to the browser's voice
+- **Pronunciation scoring**: with Azure Speech, overall, accuracy, fluency, completeness and prosody scores; without it, a rough score from the browser's speech recognition (Chrome or Safari) that only checks whether each word was understood
+- **Free practice**: any section from the progress page or the map, or every sentence containing a problem word; finishing a section offers the next one
+- **Keyboard**: Enter start / carry on, Space play/pause, R record/stop, P replay mine, T Chinese, E read the expression, S slow, A automatic mode on/off, ← → move, Esc stop
 
-A sentence counts as **said smoothly** once it scores 85 or more on two
-different days. Silent recordings are not scored.
+See `docs/PRD.md` for the plan: v0.3 adds intonation and rhythm scoring with pitch and waveform comparison, v0.4 adds recall mode and AI interview questions.
 
 ## Quick start
 
@@ -58,8 +59,10 @@ AZURE_SPEECH_REGION=westus2
 | `OPENAI_TTS_WORD_MODEL` | `tts-1-hd` | Model for single words, which it says more cleanly in isolation |
 | `TTS_PROVIDER` | `auto` | `auto`, `azure`, `openai` or `browser` |
 | `AUDIO_DIR` | `data/audio` | Cache of generated readings |
-| `MASTERY_SCORE` / `MASTERY_DAYS` | `85` / `2` | Threshold for "said smoothly" |
-| `REVIEW_AFTER_DAYS` | `14` | A smooth sentence comes back for review after this many days |
+| `PASS_SCORE` | `85` | A recording at or above this passes (`MASTERY_SCORE` still works) |
+| `NEW_PER_DAY` | `8` | New sentences in today's round |
+| `SESSION_SIZE` | `25` | Most sentences in one round |
+| `RECORDINGS_DIR` | `data/recordings` | First and latest recording of each sentence |
 
 Keys stay on the server: the browser only receives a short-lived Azure
 token from `/api/speech-token` and finished mp3 files from `/api/tts`, which
