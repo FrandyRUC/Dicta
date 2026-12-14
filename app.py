@@ -182,6 +182,24 @@ def api_attempt():
     )
 
 
+@app.route("/api/word-attempts", methods=["POST"])
+@login_required
+def api_word_attempt():
+    """One try at a single problem word."""
+    data = request.get_json(silent=True) or {}
+    word = str(data.get("word") or "").strip().lower()
+    if not word or len(word) > 40 or not re.fullmatch(r"[a-z0-9'\-]+", word):
+        return jsonify(error="bad word"), 400
+    try:
+        score = _number(data.get("score"))
+    except (TypeError, ValueError):
+        return jsonify(error="score must be 0-100"), 400
+    if score is None:
+        return jsonify(error="score required"), 400
+    store.add_word_attempt(word, score, bool(data.get("cleared")))
+    return jsonify(ok=True)
+
+
 @app.route("/api/day-done", methods=["POST"])
 @login_required
 def api_day_done():

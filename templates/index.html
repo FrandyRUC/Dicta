@@ -70,6 +70,14 @@
         </div>
         <div class="next-step" id="next-step"></div>
         <div class="history" id="history"></div>
+        <div class="word-card" id="word-card" hidden>
+          <div class="drill-word">
+            <span id="drill-word"></span>
+            <button class="say" id="btn-drill-say" title="再听一遍（空格）" aria-label="再听一遍">🔊</button>
+          </div>
+          <div class="reps" id="reps"></div>
+          <div class="contexts" id="contexts"></div>
+        </div>
       </article>
 
       <div class="auto-line" id="auto-line">
@@ -88,6 +96,7 @@
       </div>
 
       <section class="result" id="result" hidden>
+        <div class="result-badge" id="result-badge" hidden></div>
         <div class="score-big" id="score-big"></div>
         <div class="subscores" id="subscores"></div>
         <p class="result-msg" id="result-msg"></p>
@@ -138,13 +147,15 @@
       <div class="sections" id="section-bars"></div>
       <h2>成就</h2>
       <div class="badges" id="badges"></div>
-      <h2>高频问题词</h2>
-      <p class="hint">点一个词，练习所有包含它的句子。</p>
+      <div class="words-head">
+        <h2>高频问题词</h2>
+        <button class="btn small" id="btn-drill-all" hidden>逐个练这些词</button>
+      </div>
+      <p class="hint">点一个词，从它开始逐个单练：听标准发音，连续说对两次就过关。过关的词会从列表里拿掉，以后在句子里再读错才会回来。the、a、I'd 这类小词不列出来，它们多半是浏览器识别漏掉的，不是发音问题。</p>
       <div class="words" id="problem-words"></div>
     </section>
   </main>
 
-  <div class="celebrate" id="celebrate" hidden></div>
   <canvas class="confetti" id="confetti"></canvas>
   <div class="pops" id="pops"></div>
   <div class="toast" id="toast" hidden></div>

@@ -166,3 +166,33 @@ def test_reads_responses_api_reply():
     ]}
     assert _output_text(body) == "先说清楚需求。"
     assert _output_text({"output_text": "好"}) == "好"
+
+
+def test_word_drill_clears_problem_word(client):
+    import app as app_module
+    items = client.get("/api/items").get_json()["items"]
+    item = items[0]
+    for words in (["Ablation", "the"], ["ablation"], ["i'd", "metrics"]):
+        client.post("/api/attempts", json={"item_id": item["id"], "engine": "browser",
+                                           "score": 70, "problem_words": words})
+    listed = {w["word"]: w["count"] for w in client.get("/api/progress").get_json()["problem_words"]}
+    assert listed == {"ablation": 2, "metrics": 1}          # function words left out
+
+    # a miss does not clear it; two passes in a row (cleared) do
+    assert client.post("/api/word-attempts", json={"word": "ablation", "score": 40}).status_code == 200
+    listed = {w["word"] for w in client.get("/api/progress").get_json()["problem_words"]}
+    assert "ablation" in listed
+    client.post("/api/word-attempts", json={"word": "Ablation", "score": 100, "cleared": True})
+    listed = {w["word"] for w in client.get("/api/progress").get_json()["problem_words"]}
+    assert listed == {"metrics"}
+
+    # read wrong in a sentence again later: back on the list
+    import time
+    time.sleep(1.1)
+    client.post("/api/attempts", json={"item_id": item["id"], "engine": "browser",
+                                       "score": 70, "problem_words": ["ablation"]})
+    listed = {w["word"]: w["count"] for w in client.get("/api/progress").get_json()["problem_words"]}
+    assert listed["ablation"] == 1
+
+    assert client.post("/api/word-attempts", json={"word": "<b>", "score": 50}).status_code == 400
+    assert client.post("/api/word-attempts", json={"word": "ok", "score": 500}).status_code == 400

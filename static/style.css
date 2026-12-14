@@ -177,12 +177,6 @@ select { font: inherit; padding: 6px 10px; border-radius: 8px; border: 1px solid
 .score-big.pop-in { animation: bump .4s ease; }
 
 /* celebrations */
-.celebrate { position: fixed; left: 50%; top: 30%; transform: translate(-50%, -50%); z-index: 10; pointer-events: none;
-  background: var(--ink); color: #fff; font-size: 22px; font-weight: 700; padding: 14px 26px; border-radius: 999px; opacity: 0; }
-.celebrate.big { background: linear-gradient(135deg, var(--s2), var(--s3)); color: #2b1d00; font-size: 30px; padding: 18px 34px; }
-.celebrate.show { animation: cele 1.4s ease forwards; }
-.celebrate.big.show { animation-duration: 2.2s; }
-@keyframes cele { 0% { opacity: 0; transform: translate(-50%, -30%) scale(.8); } 15% { opacity: 1; transform: translate(-50%, -50%) scale(1.05); } 80% { opacity: 1; transform: translate(-50%, -50%) scale(1); } 100% { opacity: 0; transform: translate(-50%, -60%) scale(1); } }
 .confetti { position: fixed; inset: 0; pointer-events: none; z-index: 9; }
 .pops { position: fixed; right: 20px; bottom: 20px; display: grid; gap: 10px; z-index: 11; }
 .pop { display: flex; gap: 12px; align-items: center; background: var(--card); border: 1px solid var(--s2); border-radius: 14px; padding: 12px 16px; box-shadow: 0 8px 24px rgba(0,0,0,.12); animation: slide .35s ease; transition: opacity .5s, transform .5s; }
@@ -259,3 +253,24 @@ h2 { font-size: 16px; margin: 32px 0 12px; }
   .result { grid-template-columns: 1fr; }
   .score-big { grid-row: auto; }
 }
+
+/* celebration next to the score, never over the sentence */
+.result-badge { grid-column: 1 / -1; justify-self: start; margin-bottom: 2px; padding: 6px 16px; border-radius: 999px; background: var(--ink); color: #fff; font-weight: 700; font-size: 15px; }
+.result-badge.big { background: linear-gradient(135deg, var(--s2), var(--s3)); color: #2b1d00; font-size: 17px; }
+.result-badge.show { animation: bump .45s ease; }
+
+/* word drill */
+.card.word-mode .expression, .card.word-mode .stress, .card.word-mode .sentence, .card.word-mode .zh,
+.card.word-mode .next-step, .card.word-mode .history, .card.word-mode #category, .card.word-mode #stage { display: none; }
+.word-card { text-align: center; padding: 10px 0 4px; }
+.drill-word { display: flex; justify-content: center; align-items: center; gap: 14px; font-size: 52px; font-weight: 700; letter-spacing: .5px; margin: 6px 0 10px; }
+.reps { color: var(--muted); font-size: 14px; display: flex; justify-content: center; align-items: center; gap: 10px; }
+.dots { display: inline-flex; gap: 6px; }
+.dots i { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--s2); display: inline-block; }
+.dots i.on { background: var(--s2); }
+.contexts { margin-top: 18px; text-align: left; }
+.contexts .hint { margin-bottom: 6px; }
+.context { margin: 4px 0; padding: 8px 12px; border-radius: 10px; background: #faf9f5; font-size: 16px; cursor: pointer; }
+.context:hover { background: #f1efe7; }
+.context b { color: var(--accent); }
+.words-head { display: flex; align-items: baseline; gap: 14px; }

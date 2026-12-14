@@ -28,6 +28,14 @@ CREATE TABLE IF NOT EXISTS achievements (
     unlocked_at TEXT NOT NULL,
     detail TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS word_attempts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    word TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    day TEXT NOT NULL,
+    score REAL NOT NULL,
+    cleared INTEGER NOT NULL DEFAULT 0   -- passed twice in a row: off the problem list
+);
 CREATE TABLE IF NOT EXISTS translations (
     text TEXT PRIMARY KEY,
     zh TEXT NOT NULL,
@@ -50,6 +58,17 @@ REVIEW_INTERVALS = {2: 3, 3: 7, 4: 14}
 REVIEW_INTERVAL_MAX = 30
 
 STAGES = {0: "新句", 1: "会读", 2: "说顺", 3: "脱口而出", 4: "面试可用"}
+
+# Left off the problem-word list (see Store.problem_words).
+FUNCTION_WORDS = {
+    "a", "an", "the", "and", "or", "but", "so", "if", "as", "at", "by", "for", "from", "in",
+    "into", "of", "on", "to", "with", "is", "are", "was", "were", "be", "been", "am", "do",
+    "does", "did", "not", "will", "would", "can", "could", "should", "have", "has", "had",
+    "i", "we", "you", "they", "he", "she", "it", "its", "us", "me", "my", "our", "your",
+    "their", "this", "that", "these", "those", "there", "then", "than",
+    "i'd", "i'm", "i've", "i'll", "we're", "we've", "we'd", "we'll", "it's", "that's",
+    "there's", "let's", "let", "don't", "doesn't", "didn't", "isn't", "aren't", "can't", "won't",
+}
 
 ACHIEVEMENTS = {
     "first_pass": ("第一次达标", "第一句读到 85 分以上"),
@@ -118,11 +137,32 @@ class Store:
         return n
 
     def problem_words(self, limit=30):
-        counts = Counter()
+        """Words marked wrong in sentences since they were last drilled clean.
+
+        Small function words are left out: missing them is almost always the
+        browser recogniser dropping them, not a pronunciation problem.
+        """
         with self._conn() as conn:
-            for (words,) in conn.execute("SELECT problem_words FROM attempts"):
-                counts.update(json.loads(words))
+            cleared = dict(conn.execute(
+                "SELECT word, MAX(created_at) FROM word_attempts WHERE cleared = 1 GROUP BY word"
+            ).fetchall())
+            counts = Counter()
+            for created_at, words in conn.execute("SELECT created_at, problem_words FROM attempts"):
+                for w in json.loads(words):
+                    if w in FUNCTION_WORDS:
+                        continue
+                    if w in cleared and created_at <= cleared[w]:
+                        continue
+                    counts[w] += 1
         return counts.most_common(limit)
+
+    def add_word_attempt(self, word, score, cleared):
+        now = self.now()
+        with self._conn() as conn:
+            conn.execute(
+                "INSERT INTO word_attempts (word, created_at, day, score, cleared) VALUES (?, ?, ?, ?, ?)",
+                (word, now.isoformat(timespec="seconds"), now.date().isoformat(), score, int(cleared)),
+            )
 
     def today_count(self):
         with self._conn() as conn:
