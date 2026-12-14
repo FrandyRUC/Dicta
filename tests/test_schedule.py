@@ -76,25 +76,37 @@ def test_achievements():
     assert "streak_7" not in keys
 
 
-def test_reviews_capped_and_mixed_with_new():
+def test_short_rounds_half_new_and_carry_over():
     its = items(40)
     # 20 sentences passed once yesterday: all due for their second-day check today
     st = stats_from_rows(rows(*[(f"i{k}", "2026-12-12", 90) for k in range(20)]), 85)
-    s = build_session(its, st, D, new_per_day=8, size=25, max_reviews=10)
+    s = build_session(its, st, D, new_per_day=8, size=10)
     kinds = [q["kind"] for q in s["queue"]]
-    assert s["counts"] == {"review": 10, "new": 8, "weak": 0}
-    assert s["reviews_left"] == 10
-    assert kinds[:2] == ["review", "new"] and "new" in kinds[:3]
-    assert max(i for i, k in enumerate(kinds) if k == "new") < 17   # spread, not piled at the end
-    # nothing new left: reviews are not capped
+    assert s["counts"] == {"review": 5, "new": 5, "weak": 0}
+    assert s["reviews_left"] == 15 and s["new_today_left"] == 3
+    assert kinds[:2] == ["new", "review"]
+    # few reviews due: new sentences fill the round, within today's quota
+    st = stats_from_rows(rows(("i0", "2026-12-12", 90), ("i1", "2026-12-12", 90)), 85)
+    s = build_session(its, st, D, new_per_day=8, size=10)
+    assert s["counts"] == {"review": 2, "new": 8, "weak": 0}
+    # nothing new left: the whole round is reviews
     st_all = stats_from_rows(rows(*[(f"i{k}", "2026-12-12", 90) for k in range(40)]), 85)
-    s = build_session(its, st_all, D, new_per_day=8, size=25, max_reviews=10)
-    assert s["counts"]["review"] == 25
+    s = build_session(its, st_all, D, new_per_day=8, size=10)
+    assert s["counts"]["review"] == 10
+
+
+def test_weak_sentences_take_at_most_two_places():
+    its = items(40)
+    st = stats_from_rows(rows(*[(f"i{k}", "2026-12-12", 40) for k in range(6)]), 85)
+    s = build_session(its, st, D, new_per_day=8, size=10)
+    assert s["counts"] == {"review": 0, "new": 8, "weak": 2}
+    s = build_session(its, st, D, new_per_day=2, size=10)          # short round: filled
+    assert s["counts"] == {"review": 0, "new": 2, "weak": 6}
 
 
 def test_second_day_checks_come_before_older_reviews():
     its = items(3)
     st = stats_from_rows(rows(("i0", "2026-12-01", 90), ("i0", "2026-12-02", 90),   # stage 2, overdue
                               ("i1", "2026-12-12", 90)), 85)                          # stage 1
-    s = build_session(its, st, D, new_per_day=0, size=25, max_reviews=1)
-    assert [q["id"] for q in s["queue"]] == ["i1", "i0"]   # no new: cap lifted, stage 1 first
+    s = build_session(its, st, D, new_per_day=0, size=10)
+    assert [q["id"] for q in s["queue"]] == ["i1", "i0"]   # stage 1 first

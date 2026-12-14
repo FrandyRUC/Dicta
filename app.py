@@ -132,13 +132,12 @@ def api_today():
 
     extra = arg("extra", 0, 100)
     new_per_day = arg("new", Config.NEW_PER_DAY, 30)
-    max_reviews = arg("reviews", Config.REVIEWS_PER_ROUND, Config.SESSION_SIZE)
-    session_ = build_session(items, stats, today, new_per_day, Config.SESSION_SIZE, extra,
-                             max_reviews=max_reviews)
+    size = max(1, arg("size", Config.SESSION_SIZE, 40))
+    session_ = build_session(items, stats, today, new_per_day, size, extra)
     return jsonify(
         **session_,
         new_per_day=new_per_day,
-        max_reviews=max_reviews,
+        size=size,
         day=today.isoformat(),
         done=today in store.done_days(),
         streak=current_streak(),

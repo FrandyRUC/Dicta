@@ -435,9 +435,9 @@ function todayKey() {
 function todayQuery(extra) {
   const q = new URLSearchParams();
   if (extra) q.set("extra", extra);
-  const nw = store.get("newPerDay", null), rv = store.get("reviewsPerRound", null);
+  const nw = store.get("newPerDay", null), sz = store.get("roundSize", null);
   if (nw !== null) q.set("new", nw);
-  if (rv !== null) q.set("reviews", rv);
+  if (sz !== null) q.set("size", sz);
   const s = q.toString();
   return "/api/today" + (s ? "?" + s : "");
 }
@@ -453,16 +453,16 @@ async function loadToday() {
 
 function renderPlanSettings() {
   const t = state.today;
-  const nw = $("set-new"), rv = $("set-reviews");
+  const nw = $("set-new"), rv = $("set-size");
   nw.value = String(t.new_per_day);
   if (nw.value !== String(t.new_per_day)) {   // a value not in the list
     nw.add(new Option(String(t.new_per_day), String(t.new_per_day)));
     nw.value = String(t.new_per_day);
   }
-  rv.value = String(t.max_reviews);
-  if (rv.value !== String(t.max_reviews)) {
-    rv.add(new Option(String(t.max_reviews), String(t.max_reviews)));
-    rv.value = String(t.max_reviews);
+  rv.value = String(t.size);
+  if (rv.value !== String(t.size)) {
+    rv.add(new Option(String(t.size), String(t.size)));
+    rv.value = String(t.size);
   }
 }
 
@@ -483,11 +483,11 @@ function renderHome() {
     if (c.review) parts.push(`复习 ${c.review}`);
     if (c.new) parts.push(`新句 ${c.new}`);
     if (c.weak) parts.push(`回炉 ${c.weak}`);
-    const minutes = Math.max(3, Math.round((n * 45) / 60));
-    $("hero-kicker").textContent = t.done ? "今天的任务已完成，这是加练" : "今天的练习";
+    const minutes = Math.max(2, Math.round((n * 30) / 60));
+    $("hero-kicker").textContent = t.done ? "今天的任务已完成 ✓ 这是加练的一组" : "今天的练习 · 练完一组就算完成";
     $("hero-title").textContent = `${n} 句，约 ${minutes} 分钟`;
     $("hero-plan").textContent = parts.join(" · ") +
-      (t.reviews_left ? `（另有 ${t.reviews_left} 句复习留到下一组）` : "");
+      (t.reviews_left ? `（还有 ${t.reviews_left} 句复习在后面几组）` : "");
     btn.textContent = t.attempts_today && !t.done ? "继续今天的练习" : "开始今天的练习";
     btn.dataset.action = "start";
     $("hero-hint").hidden = false;
@@ -498,7 +498,7 @@ function renderHome() {
     $("hero-plan").textContent = t.new_left
       ? `还有 ${t.new_left} 个新句没学。想多练就再来一组。`
       : "所有句子都学过了，复习会按时间自动出现。";
-    btn.textContent = t.new_left ? "再来一组（+8 新句）" : "回顾进度";
+    btn.textContent = t.new_left ? `再来一组（+${t.new_per_day} 新句）` : "回顾进度";
     btn.dataset.action = t.new_left ? "more" : "progress";
     $("hero-hint").hidden = true;
   }
@@ -509,7 +509,7 @@ function renderHome() {
 
 async function moreRound() {
   const k = "extra." + todayKey();
-  store.set(k, store.get(k, 0) + 8);
+  store.set(k, store.get(k, 0) + ((state.today && state.today.new_per_day) || 8));
   await loadToday();
   if (state.today.queue.length) startToday();
   else { renderHome(); toast("没有更多新句了"); }
@@ -519,7 +519,7 @@ async function moreRound() {
 
 function startToday() {
   if (!state.today || !state.today.queue.length) return;
-  startSession({ mode: "today", queue: state.today.queue.map((q) => ({ ...q })), pos: 0 });
+  startSession({ mode: "today", queue: state.today.queue.map((q) => ({ ...q })), pos: 0, wasDone: !!state.today.done });
 }
 
 function startFree(sectionNumber, startId) {
@@ -1528,7 +1528,7 @@ function renderSummary(s, sum) {
     ? state.sections.find((x) => x.number > s.section) : null;
   let title = "先练到这里";
   if (s.completed) {
-    if (s.mode === "today") title = "今天的练习完成了 🎉";
+    if (s.mode === "today") title = s.wasDone ? "这一组练完了 🎉" : "今天的任务完成了 🎉";
     else if (s.mode === "free") title = `第 ${s.section} 节练完了 🎉`;
     else title = "问题词练完了 🎉";
   }
@@ -1587,8 +1587,12 @@ function renderSummary(s, sum) {
   } else if (s.mode === "today" && !s.completed) {
     primary.textContent = "接着练";
     primary.onclick = async () => { await loadToday(); startToday(); };
+  } else if (state.today && state.today.queue.length) {
+    // short rounds: the next one is ready
+    primary.textContent = `再来一组（${state.today.queue.length} 句）`;
+    primary.onclick = startToday;
   } else if (state.today && state.today.new_left) {
-    primary.textContent = "再来一组（+8 新句）";
+    primary.textContent = `再来一组（+${state.today.new_per_day} 新句）`;
     primary.onclick = moreRound;
   } else {
     primary.textContent = "回顾进度";
@@ -1704,7 +1708,7 @@ function wire() {
   });
   $("btn-sum-home").addEventListener("click", () => switchView("home"));
   $("set-new").addEventListener("change", (e) => changePlan("newPerDay", e.target.value));
-  $("set-reviews").addEventListener("change", (e) => changePlan("reviewsPerRound", e.target.value));
+  $("set-size").addEventListener("change", (e) => changePlan("roundSize", e.target.value));
 
   $("btn-auto").addEventListener("click", () => setAuto(!state.auto));
   $("btn-exit").addEventListener("click", leavePractice);

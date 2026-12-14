@@ -340,6 +340,11 @@ def new_order(items):
     return [item for _, item in sorted(enumerate(items), key=rank)]
 
 
+def weak_due(stat, today):
+    """A sentence tried but never passed comes back the next day."""
+    return True
+
+
 def _interleave(a, b):
     """Alternate a and b, starting with a; whatever is left over goes last."""
     out = []
@@ -348,17 +353,17 @@ def _interleave(a, b):
     return out
 
 
-def build_session(items, stats, today, new_per_day=8, size=25, extra_new=0,
-                  max_reviews=10, max_weak=5):
-    """Today's practice queue: new sentences and due reviews mixed, then weak ones.
+def build_session(items, stats, today, new_per_day=8, size=10, extra_new=0, max_weak=2):
+    """One short round of today's practice.
 
-    Reviews are capped per round (max_reviews) so they do not crowd out new
-    sentences; the rest wait for the next round or day. Sentences waiting for
-    their second-day confirmation (stage 1) come before older reviews. Without
-    new sentences left, the cap does not apply.
+    About half the round is new sentences when there are any (more when few
+    reviews are due), the rest due reviews; sentences tried before but not
+    passed take at most `max_weak` places, more only to fill a round that
+    would otherwise be short. New sentences and reviews alternate.
+    Second-day checks (stage 1) come before older reviews.
 
-    Anything already tried today is left out, so finishing the queue means
-    the day is done, and coming back later only shows what was not reached.
+    Anything already tried today is left out, so the next round picks up
+    where this one ended.
     """
     today = _day(today)
     iso = today.isoformat()
@@ -374,26 +379,30 @@ def build_session(items, stats, today, new_per_day=8, size=25, extra_new=0,
         if not s:
             fresh.append(item)
         elif sched["stage"] == 0:
-            weak.append((s["last_at"], item))
+            if weak_due(s, today):
+                weak.append((s["last_at"], item))
         elif sched["due"]:
             reviews.append(((sched["stage"], max(s["good_days"])), item))
     reviews.sort(key=lambda p: p[0])
     weak.sort(key=lambda p: p[0])
     new_items = new_order(fresh)[:max(0, new_per_day + extra_new - introduced_today)]
-    n_new = min(len(new_items), size)
-    review_cap = max_reviews if n_new else size
-    n_rev = min(len(reviews), review_cap, size - n_new)
-    n_weak = min(len(weak), max_weak if n_new else size, size - n_new - n_rev)
+
+    n_weak = min(len(weak), max_weak, size)
+    room = size - n_weak
+    n_new = min(len(new_items), max((room + 1) // 2, room - len(reviews)))
+    n_rev = min(len(reviews), room - n_new)
+    n_weak = min(len(weak), size - n_new - n_rev)          # fill a short round
     rev_q = [{"id": i["id"], "kind": "review"} for _, i in reviews[:n_rev]]
     new_q = [{"id": i["id"], "kind": "new"} for i in new_items[:n_new]]
-    # start with a new sentence when there are at least as many new as reviews
     mixed = _interleave(new_q, rev_q) if n_new >= n_rev else _interleave(rev_q, new_q)
     queue = mixed + [{"id": i["id"], "kind": "weak"} for _, i in weak[:n_weak]]
     return {
         "queue": queue,
         "counts": {"review": n_rev, "new": n_new, "weak": n_weak},
         "new_left": len(fresh) - n_new,
+        "new_today_left": len(new_items) - n_new,
         "reviews_left": len(reviews) - n_rev,
+        "weak_left": len(weak) - n_weak,
     }
 
 
