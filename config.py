@@ -56,6 +56,8 @@ class Config:
     # Today's practice: at most this many new sentences a day, this many in one round.
     NEW_PER_DAY = int(os.environ.get("NEW_PER_DAY", "8"))
     SESSION_SIZE = int(os.environ.get("SESSION_SIZE", "25"))
+    # Reviews in one round; the rest wait. The page can change both per user.
+    REVIEWS_PER_ROUND = int(os.environ.get("REVIEWS_PER_ROUND", "10"))
     # First and latest recording of each sentence, for the before/after replay.
     RECORDINGS_DIR = _path("RECORDINGS_DIR", "data/recordings")
     TIMEZONE = os.environ.get("TZ_NAME", "America/Vancouver")

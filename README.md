@@ -9,7 +9,7 @@ sentences you can now say smoothly.
 
 ## Features
 
-- **One button a day**: "开始今天的练习" builds today's round: sentences due for review, up to 8 new ones (top 25 first, then high priority, then the rest; never back to the start), then ones not yet passed. A round ends on a summary page instead of looping
+- **One button a day**: "开始今天的练习" builds today's round: up to 8 new sentences (top 25 first, then high priority, then the rest; never back to the start) alternating with up to 10 due reviews, then ones not yet passed. Both numbers can be changed on the home page. A round ends on a summary page instead of looping
 - **Hands-free loop**: the model reading plays, recording starts by itself, stops after a one-second pause, is scored, and a pass moves on; a miss gets one more listen-and-try, then comes back a few sentences later
 - **Stages instead of statuses**: ☆ new → ★ read once (passed one day) → ★★ said smoothly (passed again on a later day). Every card says what the next step is. Reviews come back after 1, 3, 7, 14, then 30 days
 - **Sentence translation, folded away**: press T to see the Chinese of the example sentence (made by OpenAI the first time, then kept), with the expression's meaning and notes underneath
@@ -64,6 +64,7 @@ AZURE_SPEECH_REGION=westus2
 | `PASS_SCORE` | `85` | A recording at or above this passes (`MASTERY_SCORE` still works) |
 | `NEW_PER_DAY` | `8` | New sentences in today's round |
 | `SESSION_SIZE` | `25` | Most sentences in one round |
+| `REVIEWS_PER_ROUND` | `10` | Most reviews in one round; the rest wait (the home page can change this and new sentences per day) |
 | `RECORDINGS_DIR` | `data/recordings` | First and latest recording of each sentence |
 
 Keys stay on the server: the browser only receives a short-lived Azure

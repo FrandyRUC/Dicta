@@ -82,44 +82,6 @@ function escapeHtml(s) {
 const STOP = new Set(["the", "a", "an", "to", "of", "and", "or", "in", "on", "for", "with",
   "we", "i", "i'd", "it", "is", "are", "be", "this", "that", "our", "my", "let", "me"]);
 
-function tokens(text) {
-  return text.match(/[A-Za-z0-9]+(?:['’\-][A-Za-z0-9]+)*/g) || [];
-}
-
-function norm(word) {
-  return word.toLowerCase().replace(/’/g, "'");
-}
-
-/* Contractions written out, so "I'd" and "I would" compare equal: the browser
-   recogniser writes them either way. */
-const CONTRACTIONS = {
-  "i'd": "i would", "i'm": "i am", "i've": "i have", "i'll": "i will",
-  "we're": "we are", "we've": "we have", "we'd": "we would", "we'll": "we will",
-  "you're": "you are", "they're": "they are", "it's": "it is", "that's": "that is",
-  "there's": "there is", "here's": "here is", "what's": "what is", "let's": "let us",
-  "don't": "do not", "doesn't": "does not", "didn't": "did not", "isn't": "is not",
-  "aren't": "are not", "wasn't": "was not", "can't": "can not", "cannot": "can not",
-  "won't": "will not", "shouldn't": "should not", "wouldn't": "would not",
-};
-
-/* One written word → the units compared when scoring. Hyphens split
-   ("trade-off" = "trade off"), contractions are written out, and a possessive
-   or plural s is dropped ("group's" = "groups" = "group"). */
-function tokenUnits(word) {
-  const w = norm(word);
-  const out = [];
-  for (const part of (CONTRACTIONS[w] || w).split(/[-\s]+/)) {
-    let u = part.replace(/'s$/, "").replace(/'/g, "");
-    if (u.length > 3 && u.endsWith("s") && !u.endsWith("ss")) u = u.slice(0, -1);
-    if (u) out.push(u);
-  }
-  return out;
-}
-
-function units(text) {
-  return tokens(text).flatMap(tokenUnits);
-}
-
 function stem(word) {
   return norm(word).slice(0, 5);
 }
@@ -131,23 +93,6 @@ function keyStems(item) {
     if (n.length > 2 && !STOP.has(n)) s.add(stem(n));
   }
   return s;
-}
-
-/* Longest common subsequence: map from matched index in `a` to its index in `b`. */
-function lcsMatch(a, b) {
-  const n = a.length, m = b.length;
-  const dp = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
-  for (let i = n - 1; i >= 0; i--)
-    for (let j = m - 1; j >= 0; j--)
-      dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
-  const pairs = new Map();
-  let i = 0, j = 0;
-  while (i < n && j < m) {
-    if (a[i] === b[j]) { pairs.set(i, j); i++; j++; }
-    else if (dp[i + 1][j] >= dp[i][j + 1]) i++;
-    else j++;
-  }
-  return pairs;
 }
 
 /* ---------- stages ---------- */
@@ -487,13 +432,44 @@ function todayKey() {
   return state.today ? state.today.day : "";
 }
 
+function todayQuery(extra) {
+  const q = new URLSearchParams();
+  if (extra) q.set("extra", extra);
+  const nw = store.get("newPerDay", null), rv = store.get("reviewsPerRound", null);
+  if (nw !== null) q.set("new", nw);
+  if (rv !== null) q.set("reviews", rv);
+  const s = q.toString();
+  return "/api/today" + (s ? "?" + s : "");
+}
+
 async function loadToday() {
   const extra = store.get("extra." + todayKey(), 0);
-  state.today = await api("/api/today" + (extra ? `?extra=${extra}` : ""));
+  state.today = await api(todayQuery(extra));
   // the extra count belongs to the day it was asked on
   const kept = store.get("extra." + state.today.day, 0);
-  if (kept !== extra) state.today = await api("/api/today" + (kept ? `?extra=${kept}` : ""));
+  if (kept !== extra) state.today = await api(todayQuery(kept));
   renderStreak(state.today.streak);
+}
+
+function renderPlanSettings() {
+  const t = state.today;
+  const nw = $("set-new"), rv = $("set-reviews");
+  nw.value = String(t.new_per_day);
+  if (nw.value !== String(t.new_per_day)) {   // a value not in the list
+    nw.add(new Option(String(t.new_per_day), String(t.new_per_day)));
+    nw.value = String(t.new_per_day);
+  }
+  rv.value = String(t.max_reviews);
+  if (rv.value !== String(t.max_reviews)) {
+    rv.add(new Option(String(t.max_reviews), String(t.max_reviews)));
+    rv.value = String(t.max_reviews);
+  }
+}
+
+async function changePlan(key, value) {
+  store.set(key, Number(value));
+  await loadToday();
+  renderHome();
 }
 
 function renderHome() {
@@ -510,10 +486,12 @@ function renderHome() {
     const minutes = Math.max(3, Math.round((n * 45) / 60));
     $("hero-kicker").textContent = t.done ? "今天的任务已完成，这是加练" : "今天的练习";
     $("hero-title").textContent = `${n} 句，约 ${minutes} 分钟`;
-    $("hero-plan").textContent = parts.join(" · ");
+    $("hero-plan").textContent = parts.join(" · ") +
+      (t.reviews_left ? `（另有 ${t.reviews_left} 句复习留到下一组）` : "");
     btn.textContent = t.attempts_today && !t.done ? "继续今天的练习" : "开始今天的练习";
     btn.dataset.action = "start";
     $("hero-hint").hidden = false;
+    $("hero-hint").textContent = `回车开始 · 标准发音放完会自动录音，说完停 ${state.pauseMs / 1000} 秒自动打分，中间想一想不会被打断`;
   } else {
     $("hero-kicker").textContent = t.done ? "今天的任务完成了 ✓" : "今天没有到期的句子";
     $("hero-title").textContent = t.done ? `连续 ${t.streak} 天` : "可以加练一组";
@@ -524,6 +502,7 @@ function renderHome() {
     btn.dataset.action = t.new_left ? "more" : "progress";
     $("hero-hint").hidden = true;
   }
+  renderPlanSettings();
   renderLegend($("legend"));
   renderMap($("home-map"));
 }
@@ -564,7 +543,10 @@ const wordItems = new Map();
 function wordItem(word) {
   if (!wordItems.has(word)) {
     const contexts = state.items.filter((i) => tokens(i.example).some((tok) => norm(tok) === word));
-    wordItems.set(word, { id: "w:" + word, isWord: true, word, example: word, expression: word, contexts });
+    // the word as written in the sentences (DeepFM, not deepfm)
+    const written = contexts.length
+      ? tokens(contexts[0].example).find((tok) => norm(tok) === word) : word;
+    wordItems.set(word, { id: "w:" + word, isWord: true, word: written, example: written, expression: written, contexts });
   }
   return wordItems.get(word);
 }
@@ -715,7 +697,7 @@ function renderWordCard(item) {
   const s = state.session;
   $("section-label").textContent = `${s.pos + 1} / ${s.queue.length}`;
   $("drill-word").textContent = item.word;
-  if (s.reps) s.reps.set(item.word, 0);
+  if (s.reps) s.reps.set(norm(item.word), 0);
   renderReps(item);
   const re = new RegExp(`(^|[^A-Za-z0-9'’-])(${item.word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})(?=[^A-Za-z0-9'’-]|$)`, "gi");
   $("contexts").innerHTML = item.contexts.length
@@ -729,9 +711,10 @@ function renderWordCard(item) {
 
 function renderReps(item) {
   const s = state.session;
-  const n = (s && s.reps && s.reps.get(item.word)) || 0;
+  const n = (s && s.reps && s.reps.get(norm(item.word))) || 0;
   $("reps").innerHTML = `连续说对 2 次过关 <span class="dots">${[0, 1].map((i) =>
-    `<i class="${i < n ? "on" : ""}"></i>`).join("")}</span>`;
+    `<i class="${i < n ? "on" : ""}"></i>`).join("")}</span>` +
+    (isTechnical(item.word) ? `<small class="tech-note">这类术语浏览器拼不出来，听到你说了就算对；读得准不准请对照标准音自己听</small>` : "");
 }
 
 function renderZh() {
@@ -1136,7 +1119,7 @@ async function afterScore(rec, result, blob) {
 /* One try at a single word: two correct in a row clears it. */
 async function afterWordScore(rec, result) {
   const s = state.session;
-  const word = rec.item.word;
+  const word = norm(rec.item.word);
   const passed = result.score >= state.passScore;
   state.lastPassed = false;
   state.visitTries++;
@@ -1201,31 +1184,18 @@ function heardText(rec) {
   return [...rec.heard, rec.interim || ""].join(" ");
 }
 
-/* Has the speaker got to the end of the sentence? Most words heard, including
-   one of the last two. */
-function reachedEnd(sentence, heard) {
-  const target = units(sentence);
-  const got = units(heard);
-  if (!target.length || !got.length) return false;
-  const m = lcsMatch(target, got);
-  const n = target.length;
-  return m.size >= 0.6 * n && (m.has(n - 1) || m.has(n - 2));
-}
-
 async function assessBrowser(rec) {
   if (!rec.recognition) {
     showError("这个浏览器不支持语音识别，没法打分。请用 Chrome 或 Safari，或者配置 Azure。");
     return null;
   }
   await Promise.race([rec.recogDone, sleep(1500)]);
-  const target = units(rec.item.example);
-  const heard = units(heardText(rec));
-  if (!heard.length) {
+  const m = matchSentence(rec.item.example, heardText(rec));
+  if (!m.heard.length) {
     return { engine: "browser", score: 0, problems: new Set(), problemWords: [], noSpeech: true, message: "没听到声音，再试一次。这次不记成绩。" };
   }
-  const matched = lcsMatch(target, heard);
-  const score = Math.round((matched.size / target.length) * 100);
-  const problemUnits = new Set(target.map((_, i) => i).filter((i) => !matched.has(i)));
+  const score = Math.round((m.said.size / m.n) * 100);
+  const problemUnits = new Set([...Array(m.n).keys()].filter((i) => !m.said.has(i)));
   return {
     engine: "browser",
     score,
@@ -1604,6 +1574,8 @@ function wire() {
     if (m) { const it = state.byId.get(m.dataset.model); if (it) speak(it.example); }
   });
   $("btn-sum-home").addEventListener("click", () => switchView("home"));
+  $("set-new").addEventListener("change", (e) => changePlan("newPerDay", e.target.value));
+  $("set-reviews").addEventListener("change", (e) => changePlan("reviewsPerRound", e.target.value));
 
   $("btn-auto").addEventListener("click", () => setAuto(!state.auto));
   $("btn-exit").addEventListener("click", leavePractice);
