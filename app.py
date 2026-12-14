@@ -411,6 +411,20 @@ def api_tts():
     return resp
 
 
+@app.route("/api/tts", methods=["DELETE"])
+@login_required
+def api_tts_forget():
+    """Drop a cached clip the page found broken (e.g. silent), so it is made again."""
+    text = (request.args.get("text") or "").strip()
+    load_content()
+    if text not in _content_cache["speakable"] and text.lower() not in _content_cache["speakable"]:
+        return jsonify(error="text is not in the expression bank"), 404
+    removed = speaker.forget(text) if speaker.provider else False
+    if removed:
+        app.logger.info("dropped cached audio for %r", text)
+    return jsonify(removed=removed)
+
+
 @app.route("/api/translation/<item_id>")
 @login_required
 def api_translation(item_id):
