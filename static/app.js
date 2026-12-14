@@ -33,10 +33,15 @@ const state = {
   visitTries: 0,      // recordings scored on this visit to the card
   zhOpen: false,
   view: "home",
+  pauseMs: 2000,      // how long a pause at the end of a sentence ends the recording
 };
 
 const $ = (id) => document.getElementById(id);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function recPrompt() {
+  return `🎙 请说，中间想一想没关系，说完停 ${state.pauseMs / 1000} 秒自动结束（也可以按 R）`;
+}
 
 const store = {
   get(key, fallback) {
@@ -731,7 +736,7 @@ function autoLater(fn, ms) {
 function setAuto(on) {
   state.auto = on;
   store.set("auto", on);
-  if (on) { toast("自动模式：听完自动录音，说完停一秒自动打分"); maybeAuto(); }
+  if (on) { toast(`自动模式：听完自动录音，说完停 ${state.pauseMs / 1000} 秒自动打分`); maybeAuto(); }
   else if (state.recording) { cancelAuto(); setAutoState("🎙 录音中，按 R 结束", "rec"); }
   else { cancelAuto(); setAutoState("手动模式：空格听，R 录音，→ 下一句"); }
   renderAutoButton();
@@ -759,13 +764,13 @@ function setRecordButton(on) {
   b.textContent = on ? "■ 停止" : "● 录音";
 }
 
-const VAD = { silenceMs: 1200, noSpeechMs: 6000, maxMs: 20000 };
-
 async function startRecording() {
   if (state.recording || !current()) return;
   cancelHover();
   stopSpeech();
   hideResult();
+  fx.recStart();            // before the mic opens, so the beep is not recorded
+  await sleep(180);
   let stream;
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
@@ -791,14 +796,21 @@ async function startRecording() {
         for (let i = e.resultIndex; i < e.results.length; i++)
           if (e.results[i].isFinal) rec.heard.push(e.results[i][0].transcript);
       };
-      rec.recogDone = new Promise((resolve) => { r.onend = resolve; r.onerror = resolve; });
+      // Chrome ends recognition on its own after a pause; restart it while
+      // still recording so words after the pause are heard too.
+      rec.recogDone = new Promise((resolve) => {
+        r.onend = () => {
+          if (state.recording === rec) { try { r.start(); return; } catch { /* fall through */ } }
+          resolve();
+        };
+      });
+      r.onerror = (e) => { if (e.error === "not-allowed" || e.error === "service-not-allowed") rec.recogFailed = true; };
       try { r.start(); rec.recognition = r; } catch { rec.recognition = null; }
     }
   }
   state.recording = rec;
   setRecordButton(true);
-  fx.recStart();
-  setAutoState(state.auto ? "🎙 请说，说完停一秒自动结束" : "🎙 录音中，按 R 结束", "rec");
+  setAutoState(state.auto ? recPrompt() : "🎙 录音中，按 R 结束", "rec");
   watchLevel(rec);
 }
 
@@ -813,24 +825,30 @@ function watchLevel(rec) {
   an.fftSize = 1024;
   ctx.createMediaStreamSource(rec.stream).connect(an);
   const buf = new Float32Array(an.fftSize);
-  const t0 = performance.now();
-  let floor = 0.004, spoke = false, lastVoice = t0;
+  const vad = createVad({
+    silenceMs: state.pauseMs,
+    expectedMs: expectedSpeakingMs(rec.item.example),
+  });
+  rec.vad = vad;
   $("level").hidden = false;
+  let shown = "";
   const tick = () => {
     if (state.recording !== rec) { $("level").hidden = true; return; }
     an.getFloatTimeDomainData(buf);
     let sum = 0;
     for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
     const rms = Math.sqrt(sum / buf.length);
-    const now = performance.now();
-    if (now - t0 < 350) floor = Math.max(floor, rms);
-    const loud = rms > Math.max(0.015, floor * 2.5);
-    if (loud) { spoke = true; lastVoice = now; }
+    const r = vad.step(rms, performance.now());
     $("level-bar").style.width = `${Math.min(100, rms * 600)}%`;
+    $("level").classList.toggle("voice", !!r.loud);
     if (state.auto) {
-      if (spoke && now - lastVoice > VAD.silenceMs) { stopRecording(); return; }
-      if (!spoke && now - t0 > VAD.noSpeechMs) { rec.noSpeech = true; stopRecording(); return; }
-      if (now - t0 > VAD.maxMs) { stopRecording(); return; }
+      if (r.action === "nospeech") { rec.noSpeech = true; stopRecording(); return; }
+      if (r.action === "stop") { stopRecording(); return; }
+      // tell the user a pause is being timed, so carrying on keeps it going
+      const msg = r.stopsIn !== null
+        ? `停顿中… ${(r.stopsIn / 1000).toFixed(1)} 秒后结束，接着说就不会停`
+        : recPrompt();
+      if (msg !== shown) { setAutoState(msg, "rec"); shown = msg; }
     }
     requestAnimationFrame(tick);
   };
@@ -1401,6 +1419,11 @@ function wire() {
     store.set("hoverSpeak", state.hoverSpeak);
     cancelHover();
   });
+  $("pause-ms").value = String(state.pauseMs);
+  $("pause-ms").addEventListener("change", (e) => {
+    state.pauseMs = Number(e.target.value);
+    store.set("pauseMs", state.pauseMs);
+  });
   $("sound-fx").checked = state.soundFx;
   $("sound-fx").addEventListener("change", (e) => {
     state.soundFx = e.target.checked;
@@ -1457,6 +1480,7 @@ async function init() {
   state.hoverSpeak = store.get("hoverSpeak", true);
   state.soundFx = store.get("soundFx", true);
   state.auto = store.get("auto", true);
+  state.pauseMs = [1500, 2000, 3000].includes(store.get("pauseMs", 2000)) ? store.get("pauseMs", 2000) : 2000;
   wire();
   try {
     const data = await api("/api/items");

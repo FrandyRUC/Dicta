@@ -165,6 +165,9 @@ select { font: inherit; padding: 6px 10px; border-radius: 8px; border: 1px solid
 .auto-state.idle { color: var(--ok); }
 .level { width: 120px; height: 6px; background: #efeee8; border-radius: 99px; overflow: hidden; }
 .level i { display: block; height: 100%; width: 0; background: var(--bad); transition: width .05s; }
+.level i { background: #c9c5ba; }
+.level.voice i { background: var(--bad); }
+.settings select { font: inherit; font-size: 13px; border: 1px solid var(--line); border-radius: 8px; padding: 2px 4px; background: var(--card); }
 
 .score-big.pop-in { animation: bump .4s ease; }
 
