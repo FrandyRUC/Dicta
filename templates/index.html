@@ -179,11 +179,19 @@
       <h2>成就</h2>
       <div class="badges" id="badges"></div>
       <div class="words-head">
-        <h2>高频问题词</h2>
-        <button class="btn small" id="btn-drill-all" hidden>逐个练这些词</button>
+        <h2>问题词</h2>
+        <button class="btn small" id="btn-drill-all" hidden></button>
       </div>
-      <p class="hint">点一个词，从它开始把列表里的词逐个单练：听标准发音、看音标，说对一次就过，最多读两遍。过了的词会从列表里拿掉，以后在句子里再读错才会回来；没过的留着，下次再练。the、a、I'd 这类小词不列出来，它们多半是浏览器识别漏掉的，不是发音问题。</p>
+      <p class="hint">句子里读得不准的词会到这里。每次练 10 个：听标准发音、看音标，说对一次就过，最多读两遍。过了的词收进"最近过关"；没过的歇一阵再来（1、2、4、7 天）。the、a、I'd 这类小词不列出来。</p>
       <div class="words" id="problem-words"></div>
+      <div id="resting-block" hidden>
+        <h3 class="words-sub">练过了，过几天再练</h3>
+        <div class="words resting" id="resting-words"></div>
+      </div>
+      <details id="cleared-block" class="cleared" hidden>
+        <summary id="cleared-summary"></summary>
+        <div class="words cleared-words" id="cleared-words"></div>
+      </details>
     </section>
   </main>
 

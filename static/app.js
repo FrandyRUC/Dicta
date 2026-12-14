@@ -551,11 +551,19 @@ function startList(ids, startId, label) {
 }
 
 /* Drill all problem words one at a time, starting at `fromWord`. */
+const DRILL_SIZE = 10;   // words in one drill round
+
+/* Drill up to 10 due words, starting at `fromWord`; a resting word on its own. */
 function startDrill(fromWord) {
-  const words = state.problemWords || [];
-  const at = Math.max(0, words.indexOf(fromWord));
-  // from the clicked word to the end, then the ones before it
-  const queue = [...words.slice(at), ...words.slice(0, at)].map((w) => ({ id: "w:" + w, word: w, kind: "drill" }));
+  const due = state.dueWords || [];
+  let words;
+  if (fromWord && !due.includes(fromWord)) {
+    words = [fromWord];
+  } else {
+    const at = Math.max(0, due.indexOf(fromWord));
+    words = [...due.slice(at), ...due.slice(0, at)].slice(0, DRILL_SIZE);
+  }
+  const queue = words.map((w) => ({ id: "w:" + w, word: w, kind: "drill" }));
   if (!queue.length) return;
   startSession({ mode: "drill", queue, pos: 0 });
 }
@@ -1621,7 +1629,7 @@ async function startTailDrill(round) {
   let words = [];
   try {
     const p = await api("/api/progress");
-    words = p.problem_words.map((w) => w.word).slice(0, TAIL_WORDS);
+    words = p.words.due.map((w) => w.word).slice(0, TAIL_WORDS);
   } catch { /* no drill then */ }
   if (!words.length) return false;
   state.afterDrill = round;
@@ -1654,8 +1662,10 @@ function renderSummary(s, sum) {
   }
   $("sum-title").textContent = title;
   const mins = Math.max(1, Math.round((Date.now() - s.started) / 60000));
+  const drillNote = s.mode === "drill" && s.done.size
+    ? ` 过了 ${s.passed.size} 个，收进"最近过关"；${s.done.size - s.passed.size ? `${s.done.size - s.passed.size} 个过几天再练。` : "全部过了！"}` : "";
   $("sum-sub").textContent = (s.done.size
-    ? `这一组用了大约 ${mins} 分钟。` : "这一组还没有录音。") +
+    ? `这一组用了大约 ${mins} 分钟。` : "这一组还没有录音。") + drillNote +
     (s.mode === "today" && sum && sum.stuck
       ? ` 另外有 ${sum.stuck} 句最近总卡，已经放慢出现的频率，可以到进度页单独看看。` : "");
 
@@ -1765,12 +1775,25 @@ async function renderProgress() {
       <span class="stuck-text">${escapeHtml(x.example)}</span>
       <small>没过 ${x.fail_days} 天 · 最好 ${x.best} 分 · 下次 ${shortDate(x.next_day)}</small>
     </button>`).join("");
-  state.problemWords = p.problem_words.map((w) => w.word);
-  $("btn-drill-all").hidden = !p.problem_words.length;
-  const words = $("problem-words");
-  words.innerHTML = p.problem_words.length
-    ? p.problem_words.map((w) => `<button class="word" data-word="${escapeHtml(w.word)}">${escapeHtml(w.word)} <small>${w.count}</small></button>`).join("")
-    : `<p class="hint">现在没有问题词。</p>`;
+  renderWordStates(p.words);
+}
+
+function renderWordStates(w) {
+  state.dueWords = w.due.map((x) => x.word);
+  const chip = (x, extra = "") =>
+    `<button class="word" data-word="${escapeHtml(x.word)}">${escapeHtml(x.word)} <small>${extra}</small></button>`;
+  const btn = $("btn-drill-all");
+  btn.hidden = !w.due.length;
+  btn.textContent = `练 ${Math.min(DRILL_SIZE, w.due.length)} 个（待练 ${w.due.length} 个）`;
+  $("problem-words").innerHTML = w.due.length
+    ? w.due.map((x) => chip(x, x.count)).join("")
+    : `<p class="hint">${w.resting.length ? "今天该练的都练过了 ✓" : "现在没有问题词。"}</p>`;
+  $("resting-block").hidden = !w.resting.length;
+  $("resting-words").innerHTML = w.resting.map((x) => chip(x, shortDate(x.next_day))).join("");
+  $("cleared-block").hidden = !w.cleared.length;
+  $("cleared-summary").textContent = `最近过关 ${w.cleared.length} 个 ✓`;
+  $("cleared-words").innerHTML = w.cleared.map((x) =>
+    `<span class="word done">${escapeHtml(x.word)} <small>${shortDate(x.day)}</small></span>`).join("");
 }
 
 /* ---------- 30-day trend (two small charts, one measure each) ---------- */
@@ -1915,10 +1938,12 @@ function wire() {
   $("section-bars").addEventListener("click", (e) => {
     const b = e.target.closest(".secrow"); if (b) startFree(Number(b.dataset.section));
   });
-  $("problem-words").addEventListener("click", (e) => {
-    const b = e.target.closest(".word"); if (b) startDrill(b.dataset.word);
-  });
-  $("btn-drill-all").addEventListener("click", () => startDrill((state.problemWords || [])[0]));
+  for (const id of ["problem-words", "resting-words"]) {
+    $(id).addEventListener("click", (e) => {
+      const b = e.target.closest("button.word"); if (b) startDrill(b.dataset.word);
+    });
+  }
+  $("btn-drill-all").addEventListener("click", () => startDrill((state.dueWords || [])[0]));
   $("stuck").addEventListener("click", (e) => {
     const b = e.target.closest(".stuck-row");
     if (b) startList((state.stuck || []).map((x) => x.id), b.dataset.id, "总卡的句子");

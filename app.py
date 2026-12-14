@@ -381,6 +381,7 @@ def api_progress():
         totals=totals,
         sections=list(by_section.values()),
         problem_words=[{"word": w, "count": c} for w, c in store.problem_words()],
+        words=store.word_states(store.today()),
         stuck=stuck_items(items, stats),
         today=store.today_count(),
         streak=current_streak(),
