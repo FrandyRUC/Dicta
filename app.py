@@ -531,7 +531,7 @@ def api_selfcheck_cache():
     return jsonify(words=words)
 
 
-_CLIENT_EVENTS = {"bad_clip", "tts_fallback", "speech_failed", "selfcheck"}
+_CLIENT_EVENTS = {"bad_clip", "tts_fallback", "speech_failed", "selfcheck", "score_timing"}
 
 
 @app.route("/api/client-log", methods=["POST"])
@@ -544,7 +544,7 @@ def api_client_log():
         return jsonify(error="unknown event"), 400
     agent = request.user_agent.string or ""
     browser = next((b for b in ("Edg", "Chrome", "Firefox", "Safari") if b in agent), "?")
-    log = app.logger.info if event == "selfcheck" else app.logger.warning
+    log = app.logger.info if event in ("selfcheck", "score_timing") else app.logger.warning
     log("page %s (%s): %r %s", event, browser,
         str(data.get("text") or "")[:120], str(data.get("detail") or "")[:300])
     return jsonify(ok=True)
