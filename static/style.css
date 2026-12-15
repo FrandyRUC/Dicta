@@ -360,3 +360,6 @@ b.off { color: var(--bad); background: #fde8e1; border-radius: 3px; padding: 0 1
 .chart .key i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 4px; vertical-align: -1px; }
 .chart .key i.use { background: #36a58c; }
 .chart .key i.speak { background: #00695a; }
+
+/* the record button can be held down while speaking */
+#btn-record { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }

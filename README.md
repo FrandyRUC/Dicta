@@ -13,7 +13,7 @@ sentences you can now say smoothly.
 - **A minute on problem words after each round**: the top 4 problem words follow automatically, then one summary covers both
 - **Sentences that keep failing rest**: missed on more days, they come back after 1, 2, 4, then 7 days instead of daily, and are listed on the progress page as stuck
 - **30-day trend**: sentences said smoothly so far, and the daily average score
-- **Hands-free loop**: the model reading plays, recording starts by itself, stops after a one-second pause, is scored, and a pass moves on; a miss gets one more listen-and-try, then comes back a few sentences later
+- **Hands-free loop**: the model reading plays, recording starts by itself, stops by itself once you have finished (a short pause once the end of the sentence is heard; a longer one if you stop part-way, which is usually thinking), is scored, and a pass moves on; a miss gets one more listen-and-try, then comes back a few sentences later
 - **Stages instead of statuses**: ☆ new → ★ read once (passed one day) → ★★ said smoothly (passed again on a later day). Every card says what the next step is. Reviews come back after 1, 3, 7, 14, then 30 days
 - **Sentence translation, folded away**: press T to see the Chinese of the example sentence (made by OpenAI the first time, then kept), with the expression's meaning and notes underneath
 - **Light the map**: every sentence is a tile that turns from grey to gold as it moves up the stages
@@ -23,7 +23,7 @@ sentences you can now say smoothly.
 - **Scoring**: with Azure Speech (see below), Azure pronunciation assessment against the sentence: overall score, accuracy per sound (the sounds to watch are marked in the correct IPA), fluency (pace and where you paused), completeness, and intonation/rhythm (unexpected or missing pauses, flat intonation). Without Azure, an OpenAI or browser transcript decides which words were said; words heard as a similar-sounding word count as near misses, judged by dictionary phones, passing at 80
 - **Free practice**: any section from the progress page or the map; finishing a section offers the next one
 - **Problem-word drill**: words marked wrong in sentences are listed on the progress page; click one to drill words on their own (hear it, see its IPA, say it, two correct in a row clears it). Clicking any word in a sentence also shows its IPA. IPA comes from the CMU Pronouncing Dictionary (bundled in `vendor/cmudict`); words it lacks, like model names, are asked of the OpenAI model once. Cleared words leave the list until they go wrong in a sentence again. Small function words are left out, since missing them is usually the recogniser, not you
-- **Keyboard**: Enter start / carry on, Space play/pause, R record/stop, P replay mine, T Chinese, E read the expression, S slow, A automatic mode on/off, ← → move, Esc stop
+- **Keyboard**: Enter start / carry on, Space play/pause, R record/stop (or hold R, or the record button, while speaking and let go to score at once), P replay mine, T Chinese, E read the expression, S slow, A automatic mode on/off, ← → move, Esc stop
 
 See `docs/PRD.md` for the plan: v0.3 adds intonation and rhythm scoring with pitch and waveform comparison, v0.4 adds recall mode and AI interview questions.
 

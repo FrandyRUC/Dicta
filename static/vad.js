@@ -13,14 +13,16 @@
    - The first 250 ms are ignored, which covers the start beep.
    - Speech must add up to 300 ms before it counts, so a click or a cough
      does not start the silence timer.
-   - A pause in the middle of a sentence is usually thinking, not the end,
-     so it has to be much longer before the recording stops. Whether the
-     sentence is finished is judged by what speech recognition heard
-     (setReachedEnd), and only when that is not known, by time: a pause that
-     begins before 70 % of the expected speaking time counts as mid-sentence. */
+   - How long a pause ends the recording is decided here, not by the user:
+     once speech recognition has heard the end of the sentence
+     (setReachedEnd), a short pause (endSilenceMs) is enough; without that,
+     a pause after 70 % of the expected speaking time ends it after
+     silenceMs; a pause before that is usually thinking, not the end, and
+     waits earlySilenceMs. */
 function createVad(opts = {}) {
   const o = {
-    silenceMs: 2000,     // pause that ends a recording once the sentence is mostly said
+    endSilenceMs: 700,   // pause that ends it once the end of the sentence was heard
+    silenceMs: 1500,     // pause that ends it once the sentence is mostly said, by time
     earlySilenceMs: 4000,// pause that ends it before that
     expectedMs: 4000,    // rough time to say the sentence
     noSpeechMs: 7000,    // give up if nothing was said by then
@@ -58,10 +60,10 @@ function createVad(opts = {}) {
       voicedMs = Math.max(0, voicedMs - dt);
     }
 
-    // the end was heard: the user's own setting applies, however fast they spoke;
+    // the end was heard: a short pause is the end, however fast they spoke;
     // otherwise judged by when the pause began, not by how long the recording has run
     const early = !reachedEnd && lastVoice - t0 < 0.7 * o.expectedMs;
-    const wait = early ? Math.max(o.silenceMs, o.earlySilenceMs) : o.silenceMs;
+    const wait = reachedEnd ? o.endSilenceMs : early ? Math.max(o.silenceMs, o.earlySilenceMs) : o.silenceMs;
     const quietFor = now - lastVoice;
     let action = null;
     if (spoke && quietFor > wait) action = "stop";
