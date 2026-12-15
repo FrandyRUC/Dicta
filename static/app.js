@@ -595,6 +595,7 @@ function todayQuery(extra) {
 }
 
 async function loadToday() {
+  await flushActivity();
   const extra = store.get("extra." + todayKey(), 0);
   state.today = await api(todayQuery(extra));
   // the extra count belongs to the day it was asked on
@@ -654,6 +655,9 @@ function renderHome() {
     btn.dataset.action = t.new_left ? "more" : "progress";
     $("hero-hint").hidden = true;
   }
+  const u = t.usage || {};
+  $("hero-usage").hidden = !u.active_s;
+  $("hero-usage").textContent = `今天已经练了 ${fmtDuration(u.active_s)}，其中开口 ${fmtDuration(u.speech_s)}`;
   renderPlanSettings();
   renderLegend($("legend"));
   renderMap($("home-map"));
@@ -1172,8 +1176,10 @@ function watchLevel(rec) {
     let sum = 0;
     for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
     const rms = Math.sqrt(sum / buf.length);
-    const r = vad.step(rms, performance.now());
+    const now = performance.now();
+    const r = vad.step(rms, now);
     if (r.spoke) rec.vadSpoke = true;
+    if (r.loud) { if (!rec.firstVoice) rec.firstVoice = now; rec.lastVoice = now; }
     $("level-bar").style.width = `${Math.min(100, rms * 600)}%`;
     $("level").classList.toggle("voice", !!r.loud);
     if (state.auto) {
@@ -1199,6 +1205,7 @@ async function stopRecording() {
   $("level").hidden = true;
   rec.recorder.stop();
   if (rec.recognition) rec.recognition.stop();
+  if (rec.vadSpoke && rec.firstVoice) addSpeech(Math.min(60000, rec.lastVoice - rec.firstVoice));
   await rec.stopped;
   rec.stream.getTracks().forEach((t) => t.stop());
   if (rec.ctx) rec.ctx.close().catch(() => {});
@@ -1827,6 +1834,8 @@ function renderSummary(s, sum) {
     ? ` 过了 ${s.passed.size} 个，收进"最近过关"；${s.done.size - s.passed.size ? `${s.done.size - s.passed.size} 个过几天再练。` : "全部过了！"}` : "";
   $("sum-sub").textContent = (s.done.size
     ? `这一组用了大约 ${mins} 分钟。` : "这一组还没有录音。") + drillNote +
+    (sum && sum.usage && sum.usage.active_s
+      ? ` 今天一共练了 ${fmtDuration(sum.usage.active_s)}，开口 ${fmtDuration(sum.usage.speech_s)}。` : "") +
     (s.mode === "today" && sum && sum.stuck
       ? ` 另外有 ${sum.stuck} 句最近总卡，已经放慢出现的频率，可以到进度页单独看看。` : "");
 
@@ -1901,6 +1910,7 @@ function badgeHtml(a) {
 /* ---------- progress view ---------- */
 
 async function renderProgress() {
+  await flushActivity();
   const p = await api("/api/progress");
   const t = p.totals;
   renderStreak(p.streak);
@@ -1908,8 +1918,8 @@ async function renderProgress() {
     ["★★ 说顺", `${t.stages[2] + t.stages[3] + t.stages[4]} / ${t.total}`],
     ["★ 会读", `${t.stages[1]}`],
     ["连续", `${p.streak} 天`],
-    ["今天录音", `${p.today} 次`],
-  ].map(([k, v]) => `<div class="stat"><span>${k}</span><b>${v}</b></div>`).join("");
+    ["今天练了", fmtDuration(p.usage.active_s), `开口 ${fmtDuration(p.usage.speech_s)} · 录音 ${p.today} 次`],
+  ].map(([k, v, note]) => `<div class="stat"><span>${k}</span><b>${v}</b>${note ? `<small>${note}</small>` : ""}</div>`).join("");
 
   renderLegend($("legend2"));
   renderMap($("progress-map"));
@@ -1961,15 +1971,15 @@ function renderWordStates(w) {
 
 const CH = { w: 600, h: 170, l: 40, r: 70, t: 14, b: 30 };
 
-function chartFrame(days, yMax, ticks) {
-  const iw = CH.w - CH.l - CH.r, ih = CH.h - CH.t - CH.b;
+function chartFrame(days, yMax, ticks, w = CH.w) {
+  const iw = w - CH.l - CH.r, ih = CH.h - CH.t - CH.b;
   const x = (i) => CH.l + (iw * (i + 0.5)) / days.length;
   const y = (v) => CH.t + ih - (ih * v) / (yMax || 1);
-  const grid = ticks.map((v) => `<line class="grid" x1="${CH.l}" x2="${CH.w - CH.r}" y1="${y(v)}" y2="${y(v)}"/>` +
+  const grid = ticks.map((v) => `<line class="grid" x1="${CH.l}" x2="${w - CH.r}" y1="${y(v)}" y2="${y(v)}"/>` +
     `<text class="tick" x="${CH.l - 8}" y="${y(v) + 5}" text-anchor="end">${v}</text>`).join("");
   const label = (i, anchor) => `<text class="tick" x="${x(i)}" y="${CH.h - 6}" text-anchor="${anchor}">${shortDate(days[i].day)}</text>`;
   const xLabels = label(0, "start") + label(Math.floor(days.length / 2), "middle") + label(days.length - 1, "end");
-  return { x, y, iw, ih, grid, xLabels, step: iw / days.length };
+  return { x, y, iw, ih, grid, xLabels, step: iw / days.length, w };
 }
 
 function niceMax(v) {
@@ -2000,7 +2010,7 @@ function renderTrend(days) {
   const bars = days.map((d, i) => {
     if (d.avg === null) return "";
     const x0 = g.x(i) - w / 2, top = g.y(d.avg);
-    return `<path class="bar" d="M${x0},${base} V${top + r} Q${x0},${top} ${x0 + r},${top} H${x0 + w - r} Q${x0 + w},${top} ${x0 + w},${top + r} V${base} Z"/>`;
+    return `<path class="bar" d="${barPath(x0, w, top, base)}"/>`;
   }).join("");
   const pass = g.y(state.passScore);
   $("chart-avg").innerHTML = `<svg viewBox="0 0 ${CH.w} ${CH.h}" role="img" aria-label="最近 30 天每天的平均分">
@@ -2010,9 +2020,39 @@ function renderTrend(days) {
     ${hitAreas(days, g, "avg")}
   </svg>`;
 
-  $("trend-table").innerHTML = `<tr><th>日期</th><th>说顺（累计）</th><th>录音次数</th><th>平均分</th></tr>` +
-    days.filter((d) => d.attempts).reverse().map((d) =>
-      `<tr><td>${shortDate(d.day)}</td><td>${d.smooth}</td><td>${d.attempts}</td><td>${d.avg}</td></tr>`).join("");
+  renderUsageChart(days);
+
+  const min = (sec) => (sec ? (sec / 60).toFixed(1) : "0");
+  $("trend-table").innerHTML = `<tr><th>日期</th><th>说顺（累计）</th><th>录音次数</th><th>平均分</th><th>练习（分钟）</th><th>开口（分钟）</th></tr>` +
+    days.filter((d) => d.attempts || d.active_s).reverse().map((d) =>
+      `<tr><td>${shortDate(d.day)}</td><td>${d.smooth}</td><td>${d.attempts}</td><td>${d.avg ?? "—"}</td>` +
+      `<td>${min(d.active_s)}</td><td>${min(d.speech_s)}</td></tr>`).join("");
+}
+
+/* A bar from the baseline with a rounded top. */
+function barPath(x0, w, top, base) {
+  const r = Math.min(4, w / 2, Math.max(0, base - top));
+  return `M${x0},${base} V${top + r} Q${x0},${top} ${x0 + r},${top} H${x0 + w - r} Q${x0 + w},${top} ${x0 + w},${top + r} V${base} Z`;
+}
+
+/* Minutes in use a day, and inside each bar the minutes spent speaking. */
+function renderUsageChart(days) {
+  const mins = days.map((d) => d.active_s / 60);
+  const yMax = niceMax(Math.max(5, ...mins));
+  const f = chartFrame(days, yMax, [0, yMax / 2, yMax], CH.w * 2);
+  const w = Math.max(2, f.step - 2), base = f.y(0);
+  const bars = days.map((d, i) => {
+    if (!d.active_s) return "";
+    const x0 = f.x(i) - w / 2;
+    const speech = Math.min(d.speech_s, d.active_s) / 60;
+    return `<path class="bar use" d="${barPath(x0, w, f.y(d.active_s / 60), base)}"/>` +
+      (speech > 0 ? `<path class="bar speak" d="${barPath(x0, w, f.y(speech), base)}"/>` : "");
+  }).join("");
+  const today = days[days.length - 1];
+  $("chart-usage").innerHTML = `<svg viewBox="0 0 ${f.w} ${CH.h}" role="img" aria-label="最近 30 天每天练习的分钟数，今天 ${Math.round(today.active_s / 60)} 分钟">
+    ${f.grid}${f.xLabels}${bars}
+    ${hitAreas(days, f, "usage")}
+  </svg>`;
 }
 
 /* Invisible full-height columns, one a day, that drive the tooltip. */
@@ -2025,7 +2065,7 @@ function wireTrendHover() {
   tip.className = "chart-tip";
   tip.hidden = true;
   document.body.appendChild(tip);
-  for (const id of ["chart-smooth", "chart-avg"]) {
+  for (const id of ["chart-smooth", "chart-avg", "chart-usage"]) {
     const box = $(id);
     box.addEventListener("mousemove", (e) => {
       const h = e.target.closest(".hit");
@@ -2033,6 +2073,8 @@ function wireTrendHover() {
       const d = state.trend[Number(h.dataset.i)];
       tip.textContent = h.dataset.kind === "smooth"
         ? `${shortDate(d.day)} · 说顺 ${d.smooth} 句`
+        : h.dataset.kind === "usage"
+        ? (d.active_s ? `${shortDate(d.day)} · 练了 ${fmtDuration(d.active_s)} · 开口 ${fmtDuration(d.speech_s)}` : `${shortDate(d.day)} · 没练`)
         : d.attempts ? `${shortDate(d.day)} · 平均 ${d.avg} 分 · 录了 ${d.attempts} 次` : `${shortDate(d.day)} · 没练`;
       tip.hidden = false;
       tip.style.left = `${e.clientX + 12}px`;

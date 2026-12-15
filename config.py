@@ -67,3 +67,6 @@ class Config:
     # First and latest recording of each sentence, for the before/after replay.
     RECORDINGS_DIR = _path("RECORDINGS_DIR", "data/recordings")
     TIMEZONE = os.environ.get("TZ_NAME", "America/Vancouver")
+    # Time in use: a gap of more than this many seconds between two signs of
+    # use (input, a reading playing, a recording) counts as away.
+    USAGE_IDLE_SECONDS = int(os.environ.get("USAGE_IDLE_SECONDS") or "60")

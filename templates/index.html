@@ -26,6 +26,7 @@
         <p class="hero-kicker" id="hero-kicker">今天的练习</p>
         <h1 class="hero-title" id="hero-title"></h1>
         <p class="hero-plan" id="hero-plan"></p>
+        <p class="hero-usage" id="hero-usage" hidden></p>
         <button class="btn start" id="btn-start">开始今天的练习</button>
         <div class="plan-settings">
           <label>每天新句
@@ -162,6 +163,11 @@
           <figcaption>每天的平均分 <small>没练的日子空着</small></figcaption>
           <div class="chart-box" id="chart-avg"></div>
         </figure>
+        <figure class="chart wide">
+          <figcaption>每天练了多久（分钟） <span class="key"><i class="use"></i>练习</span><span class="key"><i class="speak"></i>其中开口</span>
+            <small>长时间不动、不听、不说的时间不算</small></figcaption>
+          <div class="chart-box" id="chart-usage"></div>
+        </figure>
       </div>
       <details class="trend-table"><summary>看数字</summary><table id="trend-table"></table></details>
       <div class="map-head">
@@ -218,6 +224,7 @@
   <script src="{{ static_url('azure.js') }}" defer></script>
   <script src="{{ static_url('vad.js') }}" defer></script>
   <script src="{{ static_url('app.js') }}" defer></script>
+  <script src="{{ static_url('activity.js') }}" defer></script>
   <script src="{{ static_url('selfcheck.js') }}" defer></script>
 </body>
 </html>
