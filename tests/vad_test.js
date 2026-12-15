@@ -40,25 +40,25 @@ function check(name, fn) { cases.push([name, fn]); }
 check("speaks at once, thinks for 1.6 s mid-sentence: waits for the end", () => {
   const r = run(trace([[2000, "speech", 0.08], [1600, "quiet"], [2500, "speech", 0.08], [6000, "quiet"]]), { expectedMs });
   assert.strictEqual(r.action, "stop");
-  assert.ok(r.at > 6100 + 1900 && r.at < 6100 + 2500, `stopped at ${r.at}`);
+  assert.ok(r.at > 6100 + 1400 && r.at < 6100 + 2000, `stopped at ${r.at}`);
 });
 
 check("start beep leaking into the mic does not raise the background level", () => {
   const r = run(trace([[200, "beep", 0.3], [300, "quiet"], [5000, "speech", 0.06], [5000, "quiet"]]), { expectedMs });
   assert.strictEqual(r.action, "stop");
-  assert.ok(r.at > 5500 + 1900 && r.at < 5500 + 2500, `stopped at ${r.at}`);
+  assert.ok(r.at > 5500 + 1400 && r.at < 5500 + 2000, `stopped at ${r.at}`);
 });
 
 check("quiet speaker is still heard", () => {
   const r = run(trace([[400, "quiet"], [5000, "speech", 0.02], [5000, "quiet"]], 0.002), { expectedMs });
   assert.strictEqual(r.action, "stop");
-  assert.ok(r.at > 5400 + 1900 && r.at < 5400 + 2500, `stopped at ${r.at}`);
+  assert.ok(r.at > 5400 + 1400 && r.at < 5400 + 2000, `stopped at ${r.at}`);
 });
 
 check("noisy room: still stops after the sentence", () => {
   const r = run(trace([[400, "quiet"], [5500, "speech", 0.1], [8000, "quiet"]], 0.02), { expectedMs });
   assert.strictEqual(r.action, "stop");
-  assert.ok(r.at > 5900 + 1900 && r.at < 5900 + 4000, `stopped at ${r.at}`);
+  assert.ok(r.at > 5900 + 1400 && r.at < 5900 + 3500, `stopped at ${r.at}`);
 });
 
 check("a pause before most of the sentence is said needs 4 s", () => {
@@ -77,19 +77,26 @@ check("a single cough does not count as speaking", () => {
   assert.strictEqual(r.action, "nospeech");
 });
 
-check("fast speaker: once the end is heard, the user's 1.5 s applies", () => {
+check("fast speaker: once the end is heard, 0.7 s of quiet ends it", () => {
   // the whole sentence in 2.5 s, well inside the time estimate
   const levels = trace([[300, "quiet"], [2500, "speech", 0.08], [6000, "quiet"]]);
-  const slow = run(levels, { expectedMs, silenceMs: 1500 });
+  const slow = run(levels, { expectedMs });
   assert.ok(slow.at > 2800 + 3900, `without recognition it waits 4 s, stopped at ${slow.at}`);
-  const fast = run(levels, { expectedMs, silenceMs: 1500 }, 3000);  // recognition catches up 0.2 s later
-  assert.ok(fast.at > 2800 + 1400 && fast.at < 2800 + 1800, `stopped at ${fast.at}`);
+  const fast = run(levels, { expectedMs }, 3000);  // recognition catches up 0.2 s later
+  assert.ok(fast.at > 2800 + 600 && fast.at < 2800 + 1000, `stopped at ${fast.at}`);
+});
+
+check("end not heard, sentence mostly said by time: 1.5 s of quiet ends it", () => {
+  const len = Math.round(expectedMs);           // spoke for about the expected time
+  const r = run(trace([[300, "quiet"], [len, "speech", 0.08], [6000, "quiet"]]), { expectedMs });
+  const wait = r.at - (300 + len);
+  assert.ok(wait > 1300 && wait < 1800, `waited ${wait}`);
 });
 
 check("every sentence ends the same time after the last word once heard", () => {
   const ends = [2500, 4000, 6000].map((len) => {
     const r = run(trace([[300, "quiet"], [len, "speech", 0.08], [6000, "quiet"]]),
-      { expectedMs, silenceMs: 1500 }, 300 + len + 200);
+      { expectedMs }, 300 + len + 200);
     return r.at - (300 + len);
   });
   assert.ok(Math.max(...ends) - Math.min(...ends) < 150, `waits ${ends.join(", ")}`);

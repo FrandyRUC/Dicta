@@ -37,14 +37,14 @@ const state = {
   zh: new Map(),      // item id → Chinese of the example sentence
   zhLoading: new Map(),
   view: "home",
-  pauseMs: 2000,      // how long a pause at the end of a sentence ends the recording
+  holdToTalk: false,  // R or the record button is being held: letting go ends the recording
 };
 
 const $ = (id) => document.getElementById(id);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function recPrompt() {
-  return `🎙 请说，中间想一想没关系，说完停 ${state.pauseMs / 1000} 秒自动结束（也可以按 R）`;
+  return "🎙 请说，中间想一想没关系，说完会自动结束（也可以按 R）";
 }
 
 const store = {
@@ -644,7 +644,7 @@ function renderHome() {
     btn.textContent = t.attempts_today && !t.done ? "继续今天的练习" : "开始今天的练习";
     btn.dataset.action = "start";
     $("hero-hint").hidden = false;
-    $("hero-hint").textContent = `回车开始 · 标准发音放完会自动录音，说完停 ${state.pauseMs / 1000} 秒自动打分，中间想一想不会被打断`;
+    $("hero-hint").textContent = "回车开始 · 标准发音放完会自动录音，说完自动打分，中间想一想不会被打断 · 也可以按住 R 说，松开就打分";
   } else {
     $("hero-kicker").textContent = t.done ? "今天的任务完成了 ✓" : "今天没有到期的句子";
     $("hero-title").textContent = t.done ? `连续 ${t.streak} 天` : "可以加练一组";
@@ -1044,9 +1044,9 @@ function autoLater(fn, ms) {
 function setAuto(on) {
   state.auto = on;
   store.set("auto", on);
-  if (on) { toast(`自动模式：听完自动录音，说完停 ${state.pauseMs / 1000} 秒自动打分`); maybeAuto(); }
+  if (on) { toast("自动模式：听完自动录音，说完自动打分"); maybeAuto(); }
   else if (state.recording) { cancelAuto(); setAutoState("🎙 录音中，按 R 结束", "rec"); }
-  else { cancelAuto(); setAutoState("手动模式：空格听，R 录音，→ 下一句"); }
+  else { cancelAuto(); setAutoState("手动模式：空格听，R 录音（按住说，松开就打分），→ 下一句"); }
   renderAutoButton();
 }
 
@@ -1089,6 +1089,7 @@ async function startRecording() {
     stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
   } catch (e) {
     state.starting = false;
+    hold.releasedEarly = false;
     toast("拿不到麦克风权限：" + e.message, 4000);
     setAutoState("拿不到麦克风，检查浏览器权限后按回车继续", "idle");
     return;
@@ -1137,11 +1138,20 @@ async function startRecording() {
     if (rec.azure) rec.azure.cancel();
     stream.getTracks().forEach((tr) => tr.stop());
     state.starting = false;
+    hold.releasedEarly = false;
     return;
   }
 
   // Azure listens while recording: set it up now, so the connection is made during the beep
-  if (state.engine === "azure") rec.azure = openAzureStream(item);
+  if (state.engine === "azure") {
+    rec.azure = openAzureStream(item);
+    if (rec.azure) {
+      rec.azure.onPartial = (text) => {
+        rec.reached = reachedEnd(item.example, text);
+        if (rec.vad) rec.vad.setReachedEnd(rec.reached);
+      };
+    }
+  }
 
   fx.recStart();            // the cue to speak; ends before the recording starts
   await sleep(160);
@@ -1152,8 +1162,9 @@ async function startRecording() {
   state.recording = rec;
   state.starting = false;
   setRecordButton(true);
-  setAutoState(state.auto ? recPrompt() : "🎙 录音中，按 R 结束", "rec");
+  setAutoState(state.holdToTalk ? HOLD_PROMPT : state.auto ? recPrompt() : "🎙 录音中，按 R 结束", "rec");
   watchLevel(rec);
+  if (hold.releasedEarly) { hold.releasedEarly = false; stopRecording(); }
 }
 
 /* Level meter, plus automatic stop after a pause when the automatic mode is on. */
@@ -1179,10 +1190,10 @@ function watchLevel(rec) {
   }
   const buf = new Float32Array(an.fftSize);
   const vad = createVad({
-    silenceMs: state.pauseMs,
     expectedMs: expectedSpeakingMs(rec.item.example, state.modelMs.get(rec.item.example)),
   });
   rec.vad = vad;
+  if (rec.reached) vad.setReachedEnd(true);
   $("level").hidden = false;
   let shown = "";
   const tick = () => {
@@ -1197,7 +1208,7 @@ function watchLevel(rec) {
     if (r.loud) { if (!rec.firstVoice) rec.firstVoice = now; rec.lastVoice = now; }
     $("level-bar").style.width = `${Math.min(100, rms * 600)}%`;
     $("level").classList.toggle("voice", !!r.loud);
-    if (state.auto) {
+    if (state.auto && !state.holdToTalk) {
       if (r.action === "nospeech") { rec.noSpeech = true; stopRecording(); return; }
       if (r.action === "stop") { stopRecording(); return; }
       // tell the user a pause is being timed, so carrying on keeps it going
@@ -1273,6 +1284,7 @@ async function scoreWithAzure(rec, blob, stoppedAt) {
   if (result) {
     timing.mode = "stream";
     timing.audioSec = rec.azure.bytes / 32000;
+    timing.note = `实时文字 ${rec.azure.partials || 0} 次${rec.reached ? "，听到了句尾" : ""}`;
   } else {
     timing.mode = "batch";
     if (rec.azure) timing.note = rec.azure.bytes ? "流式失败，改为录完再评" : "流式没收到音频，改为录完再评";
@@ -1281,6 +1293,45 @@ async function scoreWithAzure(rec, blob, stoppedAt) {
   timing.totalMs = Math.round(performance.now() - stoppedAt);
   logScoreTiming(timing);
   return result;
+}
+
+/* ---------- hold to talk ----------
+   R and the record button work two ways, with nothing to set: tap to start and
+   tap again to stop (or let the pause end it); or hold while speaking and let go
+   when done, which scores at once with no pause to wait for. A press is a hold
+   once it lasts HOLD_MS. */
+const HOLD_MS = 400;
+const HOLD_PROMPT = "🎙 按住说，松开就打分";
+const hold = { down: false, at: 0, timer: null, startedHere: false, releasedEarly: false };
+
+function pressRecord() {
+  if (hold.down) return;
+  hold.down = true;
+  hold.at = performance.now();
+  hold.startedHere = false;
+  hold.releasedEarly = false;
+  if (state.recording) { stopRecording(); return; }   // a second tap
+  if (state.starting) return;
+  hold.startedHere = true;
+  cancelAuto();
+  startRecording();
+  hold.timer = setTimeout(() => {
+    if (!hold.down || !hold.startedHere) return;
+    state.holdToTalk = true;
+    if (state.recording) setAutoState(HOLD_PROMPT, "rec");
+  }, HOLD_MS);
+}
+
+function releaseRecord() {
+  if (!hold.down) return;
+  hold.down = false;
+  clearTimeout(hold.timer);
+  const wasHold = hold.startedHere && performance.now() - hold.at >= HOLD_MS;
+  hold.startedHere = false;
+  state.holdToTalk = false;
+  if (!wasHold) return;                 // a tap: recording goes on until the next tap or the pause
+  if (state.recording) stopRecording();
+  else if (state.starting) hold.releasedEarly = true;   // let go before the beep: stop as soon as it starts
 }
 
 function toggleRecording() {
@@ -1735,6 +1786,12 @@ function openAzureStream(item) {
     const { token, region } = await getToken();
     if (s.cancelled) return null;
     const recognizer = azureRecognizer(SDK, token, region, item, SDK.AudioConfig.fromStreamInput(s.push));
+    // what has been heard so far, as the user speaks: tells when the end of the sentence is said
+    s.partials = 0;
+    recognizer.recognizing = (_, e) => {
+      s.partials++;
+      if (s.onPartial && e && e.result) s.onPartial(e.result.text || "");
+    };
     s.connecting = performance.now();
     return recognizeOnce(recognizer);
   })();
@@ -2316,11 +2373,6 @@ function wire() {
     store.set("hoverSpeak", state.hoverSpeak);
     cancelHover();
   });
-  $("pause-ms").value = String(state.pauseMs);
-  $("pause-ms").addEventListener("change", (e) => {
-    state.pauseMs = Number(e.target.value);
-    store.set("pauseMs", state.pauseMs);
-  });
   $("show-heard").checked = state.showHeard;
   $("show-heard").addEventListener("change", (e) => {
     state.showHeard = e.target.checked;
@@ -2335,7 +2387,19 @@ function wire() {
     state.slow = !state.slow;
     $("btn-slow").classList.toggle("on", state.slow);
   });
-  $("btn-record").addEventListener("click", toggleRecording);
+  const recBtn = $("btn-record");
+  recBtn.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    try { recBtn.setPointerCapture(e.pointerId); } catch { /* not supported */ }
+    pressRecord();
+  });
+  recBtn.addEventListener("pointerup", releaseRecord);
+  recBtn.addEventListener("pointercancel", releaseRecord);
+  // keyboard activation of the focused button (no pointer involved)
+  recBtn.addEventListener("click", (e) => { if (e.detail === 0) toggleRecording(); });
+  document.addEventListener("keyup", (e) => { if (e.key.toLowerCase() === "r") releaseRecord(); });
+  window.addEventListener("blur", releaseRecord);   // the key-up is lost when the window loses focus
   $("btn-mine").addEventListener("click", playMine);
   $("btn-prev").addEventListener("click", () => go(-1));
   $("btn-next").addEventListener("click", () => go(1));
@@ -2364,7 +2428,7 @@ function wire() {
     else if (k === "enter") { e.preventDefault(); resume(); }
     else if (k === "escape") { cancelAuto(); stopSpeech(); setAutoState("已停下，按回车继续", "idle"); }
     else if (k === "e") $("btn-expression").click();
-    else if (k === "r") toggleRecording();
+    else if (k === "r") { if (!e.repeat) pressRecord(); }
     else if (k === "p") playMine();
     else if (k === "s") $("btn-slow").click();
     else if (k === "t") toggleZh();
@@ -2383,7 +2447,6 @@ async function init() {
   state.soundFx = store.get("soundFx", true);
   state.showHeard = store.get("showHeard", false);
   state.auto = store.get("auto", true);
-  state.pauseMs = [1500, 2000, 3000].includes(store.get("pauseMs", 2000)) ? store.get("pauseMs", 2000) : 2000;
   wire();
   try {
     const data = await api("/api/items");
