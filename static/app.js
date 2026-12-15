@@ -1134,10 +1134,14 @@ async function startRecording() {
   if (current() !== item || state.view !== "practice") {
     rec.active = false;
     if (rec.recognition) rec.recognition.abort();
+    if (rec.azure) rec.azure.cancel();
     stream.getTracks().forEach((tr) => tr.stop());
     state.starting = false;
     return;
   }
+
+  // Azure listens while recording: set it up now, so the connection is made during the beep
+  if (state.engine === "azure") rec.azure = openAzureStream(item);
 
   fx.recStart();            // the cue to speak; ends before the recording starts
   await sleep(160);
@@ -1161,7 +1165,18 @@ function watchLevel(rec) {
   rec.ctx = ctx;
   const an = ctx.createAnalyser();
   an.fftSize = 1024;
-  ctx.createMediaStreamSource(rec.stream).connect(an);
+  const source = ctx.createMediaStreamSource(rec.stream);
+  source.connect(an);
+  if (rec.azure) {
+    // raw samples for Azure; the processor only runs when connected through to the output, so a silent gain closes the loop
+    const proc = ctx.createScriptProcessor(2048, 1, 1);
+    const mute = ctx.createGain();
+    mute.gain.value = 0;
+    proc.onaudioprocess = (e) => { if (state.recording === rec) rec.azure.write(e.inputBuffer.getChannelData(0), ctx.sampleRate); };
+    source.connect(proc);
+    proc.connect(mute);
+    mute.connect(ctx.destination);
+  }
   const buf = new Float32Array(an.fftSize);
   const vad = createVad({
     silenceMs: state.pauseMs,
@@ -1203,6 +1218,8 @@ async function stopRecording() {
   rec.active = false;
   setRecordButton(false);
   $("level").hidden = true;
+  const stoppedAt = performance.now();
+  if (rec.azure) rec.azure.close();          // end of audio: Azure finishes the assessment now
   rec.recorder.stop();
   if (rec.recognition) rec.recognition.stop();
   if (rec.vadSpoke && rec.firstVoice) addSpeech(Math.min(60000, rec.lastVoice - rec.firstVoice));
@@ -1219,6 +1236,7 @@ async function stopRecording() {
 
   if (rec.noSpeech) {
     if (rec.recognition) rec.recognition.abort?.();
+    if (rec.azure) rec.azure.cancel();
     state.idleReason = "silence";
     setAutoState("没听到声音，自动模式先停在这里。准备好了按回车继续", "idle");
     return;
@@ -1227,7 +1245,7 @@ async function stopRecording() {
   showPending();
   try {
     const result = state.engine === "azure"
-      ? await assessAzure(blob, rec.item)
+      ? await scoreWithAzure(rec, blob, stoppedAt)
       : await assessBrowser(rec);
     if (!result) { setAutoState(""); return; }
     showResult(rec.item, result);
@@ -1245,6 +1263,24 @@ async function stopRecording() {
     showError("评分失败：" + (e.message || e));
     setAutoState("评分失败，按回车再试", "idle");
   }
+}
+
+/* Azure's score: from the stream that listened while recording, or, when that did
+   not work out, from the finished recording. */
+async function scoreWithAzure(rec, blob, stoppedAt) {
+  const timing = { text: rec.item.example };
+  let result = rec.azure ? await finishAzureStream(rec.azure) : null;
+  if (result) {
+    timing.mode = "stream";
+    timing.audioSec = rec.azure.bytes / 32000;
+  } else {
+    timing.mode = "batch";
+    if (rec.azure) timing.note = rec.azure.bytes ? "流式失败，改为录完再评" : "流式没收到音频，改为录完再评";
+    result = await assessAzure(blob, rec.item, timing);
+  }
+  timing.totalMs = Math.round(performance.now() - stoppedAt);
+  logScoreTiming(timing);
+  return result;
 }
 
 function toggleRecording() {
@@ -1626,21 +1662,15 @@ async function toPcm16k(blob) {
   return i16;
 }
 
-async function assessAzure(blob, item) {
-  const SDK = window.SpeechSDK;
-  if (!SDK) throw new Error("Azure Speech SDK 没加载上，检查网络");
-  const { token, region } = await getToken();
-  const pcm = await toPcm16k(blob);
-
-  const format = SDK.AudioStreamFormat.getWaveFormatPCM(16000, 16, 1);
-  const push = SDK.AudioInputStream.createPushStream(format);
-  push.write(pcm.buffer);
-  push.close();
-
+/* Azure's recogniser set up for one sentence or word, reading from `audioConfig`.
+   Long pauses inside the sentence must not end it: the early pause the VAD allows
+   (4 s) stays inside one segment, and the recording itself ends the audio. */
+function azureRecognizer(SDK, token, region, item, audioConfig) {
   const speechConfig = SDK.SpeechConfig.fromAuthorizationToken(token, region);
   speechConfig.speechRecognitionLanguage = "en-US";       // prosody assessment is en-US only
-  speechConfig.setProperty(SDK.PropertyId.Speech_SegmentationSilenceTimeoutMs, "2000");
-  const recognizer = new SDK.SpeechRecognizer(speechConfig, SDK.AudioConfig.fromStreamInput(push));
+  speechConfig.setProperty(SDK.PropertyId.Speech_SegmentationSilenceTimeoutMs, "4500");
+  speechConfig.setProperty(SDK.PropertyId.SpeechServiceConnection_InitialSilenceTimeoutMs, "10000");
+  const recognizer = new SDK.SpeechRecognizer(speechConfig, audioConfig);
   // phonemes in IPA, so the sounds to watch can be shown as they are written
   const pa = SDK.PronunciationAssessmentConfig.fromJSON(JSON.stringify({
     referenceText: item.example,
@@ -1651,14 +1681,110 @@ async function assessAzure(blob, item) {
   }));
   if (!item.isWord) pa.enableProsodyAssessment = true;
   pa.applyTo(recognizer);
+  return recognizer;
+}
 
-  const result = await new Promise((resolve, reject) => {
+function recognizeOnce(recognizer) {
+  return new Promise((resolve, reject) => {
     recognizer.recognizeOnceAsync(
       (r) => { recognizer.close(); resolve(r); },
       (err) => { recognizer.close(); reject(new Error(err)); },
     );
   });
+}
 
+/* Float samples at any rate → 16 kHz 16-bit PCM, chunk by chunk (averaging the
+   samples each output sample covers, which also filters out what 16 kHz cannot hold). */
+function makeResampler(inRate, outRate = 16000) {
+  const ratio = inRate / outRate;
+  let carry = new Float32Array(0);
+  return (chunk) => {
+    let input = chunk;
+    if (carry.length) {
+      input = new Float32Array(carry.length + chunk.length);
+      input.set(carry);
+      input.set(chunk, carry.length);
+    }
+    const n = Math.floor(input.length / ratio);
+    const out = new Int16Array(n);
+    for (let k = 0; k < n; k++) {
+      const a = Math.floor(k * ratio), b = Math.max(a + 1, Math.floor((k + 1) * ratio));
+      let sum = 0;
+      for (let i = a; i < b; i++) sum += input[i];
+      const v = Math.max(-1, Math.min(1, sum / (b - a)));
+      out[k] = v < 0 ? v * 0x8000 : v * 0x7fff;
+    }
+    carry = input.slice(Math.floor(n * ratio));
+    return out;
+  };
+}
+
+/* Azure assessment that listens while the recording runs. Opened before the
+   start beep: the connection is made while the user starts speaking, audio is
+   sent as it is recorded, and when the recording stops Azure only has the end
+   of it left to do. Audio written before the connection is ready waits in the
+   push stream. */
+function openAzureStream(item) {
+  const SDK = window.SpeechSDK;
+  if (!SDK) return null;
+  const s = { item, bytes: 0, opened: performance.now(), closed: false, resample: null };
+  try {
+    s.push = SDK.AudioInputStream.createPushStream(SDK.AudioStreamFormat.getWaveFormatPCM(16000, 16, 1));
+  } catch { return null; }
+  s.result = (async () => {
+    const { token, region } = await getToken();
+    if (s.cancelled) return null;
+    const recognizer = azureRecognizer(SDK, token, region, item, SDK.AudioConfig.fromStreamInput(s.push));
+    s.connecting = performance.now();
+    return recognizeOnce(recognizer);
+  })();
+  s.result.catch(() => {});      // looked at in finish(); never an unhandled rejection
+  s.write = (f32, rate) => {
+    if (s.closed) return;
+    if (!s.resample) s.resample = makeResampler(rate);
+    const pcm = s.resample(f32);
+    if (pcm.length) { s.push.write(pcm.buffer); s.bytes += pcm.byteLength; }
+  };
+  s.close = () => { if (!s.closed) { s.closed = true; try { s.push.close(); } catch { /* already closed */ } } };
+  s.cancel = () => { s.cancelled = true; s.close(); };
+  return s;
+}
+
+/* The streamed result; null when streaming did not work out (no audio reached it,
+   or the connection failed), so the caller scores the recording instead. */
+async function finishAzureStream(s) {
+  s.close();
+  if (!s.bytes) return null;
+  try {
+    const r = await Promise.race([s.result, sleep(10000).then(() => { throw new Error("no answer in 10 s"); })]);
+    return r ? azureOutcome(window.SpeechSDK, r, s.item) : null;
+  } catch (e) {
+    console.warn("streamed Azure assessment failed; scoring the recording instead:", e.message || e);
+    return null;
+  }
+}
+
+/* Score a finished recording in one go (when streaming was not possible). */
+async function assessAzure(blob, item, timing = {}) {
+  const SDK = window.SpeechSDK;
+  if (!SDK) throw new Error("Azure Speech SDK 没加载上，检查网络");
+  let t = performance.now();
+  const { token, region } = await getToken();
+  const pcm = await toPcm16k(blob);
+  timing.convertMs = Math.round(performance.now() - t);
+
+  const format = SDK.AudioStreamFormat.getWaveFormatPCM(16000, 16, 1);
+  const push = SDK.AudioInputStream.createPushStream(format);
+  push.write(pcm.buffer);
+  push.close();
+  t = performance.now();
+  const result = await recognizeOnce(azureRecognizer(SDK, token, region, item, SDK.AudioConfig.fromStreamInput(push)));
+  timing.azureMs = Math.round(performance.now() - t);
+  return azureOutcome(SDK, result, item);
+}
+
+/* An SDK recognition result → what the page shows. */
+function azureOutcome(SDK, result, item) {
   if (result.reason !== SDK.ResultReason.RecognizedSpeech) {
     return { engine: "azure", score: 0, problems: new Set(), problemWords: [], noSpeech: true, message: "没识别到语音，再试一次。这次不记成绩。" };
   }
@@ -1685,6 +1811,17 @@ async function assessAzure(blob, item) {
   };
   if (item.isWord && a.focus.size) out.segments = a.focus.get(0).segments;
   return out;
+}
+
+/* How long scoring took, after the recording stopped: in the console and the server log. */
+function logScoreTiming(t) {
+  const parts = [`${t.mode === "stream" ? "边录边评" : "录完再评"}：停止后 ${(t.totalMs / 1000).toFixed(2)} 秒出分`];
+  if (t.convertMs != null) parts.push(`转换 ${t.convertMs} ms`);
+  if (t.azureMs != null) parts.push(`Azure ${t.azureMs} ms`);
+  if (t.audioSec != null) parts.push(`录音 ${t.audioSec.toFixed(1)} 秒`);
+  if (t.note) parts.push(t.note);
+  console.info("[score timing]", parts.join("，"));
+  reportClient("score_timing", t.text, parts.join("，"));
 }
 
 /* ---------- results ---------- */
