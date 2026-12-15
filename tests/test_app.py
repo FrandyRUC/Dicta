@@ -406,3 +406,22 @@ def test_activity_heartbeats_show_up_as_usage(client):
     assert days[-1]["speech_s"] == 2 and "active_s" in days[0]
     assert client.get("/api/progress").get_json()["usage"]["speech_s"] == 2
     assert app_module.Config.USAGE_IDLE_SECONDS == 60
+
+
+def test_page_is_never_cached_and_reports_its_version(client):
+    import app as app_module
+    r = client.get("/")
+    assert r.headers["Cache-Control"] == "no-store"
+    v = client.get("/api/version").get_json()["version"]
+    assert f'<meta name="app-version" content="{v}">' in r.get_data(as_text=True)
+    # a changed file changes the version
+    import os, time
+    p = app_module.Path(app_module.app.root_path) / "static" / "style.css"
+    st = p.stat()
+    try:
+        os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000))
+        assert client.get("/api/version").get_json()["version"] != v
+    finally:
+        os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))
+    # static files keep their own caching
+    assert client.get("/static/app.js").headers.get("Cache-Control") != "no-store"

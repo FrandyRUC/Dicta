@@ -2289,6 +2289,36 @@ function wireTrendHover() {
 
 /* ---------- views & wiring ---------- */
 
+/* ---------- staying up to date ----------
+   A page left open keeps running the code it was opened with. It asks the
+   server for the current version every few minutes and whenever it comes back
+   into view; when there is a newer one it reloads itself, but only on the home
+   page, where that loses nothing (a round is settled before the home page
+   shows). Anywhere else (practice, a summary, progress, self-check results)
+   it waits until the home page is next shown. */
+const PAGE_VERSION = (document.querySelector('meta[name="app-version"]') || {}).content || "";
+let newVersionWaiting = false;
+
+async function checkVersion() {
+  if (!PAGE_VERSION) return;
+  if (!newVersionWaiting) {
+    try {
+      const r = await fetch("/api/version", { cache: "no-store" });
+      if (!r.ok) return;
+      const { version } = await r.json();
+      if (!version || version === PAGE_VERSION) return;
+      newVersionWaiting = true;
+    } catch { return; }
+  }
+  reloadIfSafe();
+}
+
+function reloadIfSafe() {
+  if (!newVersionWaiting) return;
+  if (state.view !== "home" || state.recording || state.starting) return;
+  location.reload();
+}
+
 function switchView(name) {
   state.view = name;
   for (const t of document.querySelectorAll(".tab"))
@@ -2297,6 +2327,7 @@ function switchView(name) {
   if (name !== "practice") { cancelAuto(); stopSpeech(); }
   if (name === "progress") renderProgress().catch((e) => toast(e.message));
   if (name === "home") loadToday().then(renderHome).catch((e) => toast(e.message));
+  reloadIfSafe();
 }
 
 async function leavePractice() {
@@ -2436,6 +2467,9 @@ function wire() {
     else if (k === "arrowright") go(1);
     else if (k === "arrowleft") go(-1);
   });
+
+  setInterval(checkVersion, 3 * 60 * 1000);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") checkVersion(); });
 
   if ("speechSynthesis" in window) {
     speechSynthesis.onvoiceschanged = () => { state.voice = pickVoice(); renderVoiceSelect(); };

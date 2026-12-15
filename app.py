@@ -2,6 +2,7 @@ import functools
 from pathlib import Path
 import logging
 import hmac
+import hashlib
 import re
 import time
 import urllib.error
@@ -111,7 +112,35 @@ def static_with_version():
         path = Path(app.static_folder) / filename
         v = int(path.stat().st_mtime) if path.exists() else 0
         return url_for("static", filename=filename, v=v)
-    return {"static_url": static_url}
+    return {"static_url": static_url, "app_version": app_version()}
+
+
+_VERSION_FILES = ("static/*", "templates/*", "*.py")
+
+
+def app_version():
+    """Changes whenever the page's files or the server code change: lets an open
+    page notice it is out of date (see /api/version)."""
+    root = Path(app.root_path)
+    stamps = sorted((str(p.relative_to(root)), p.stat().st_mtime_ns)
+                    for pattern in _VERSION_FILES for p in root.glob(pattern) if p.is_file())
+    return hashlib.sha1(repr(stamps).encode()).hexdigest()[:12]
+
+
+@app.after_request
+def _page_not_cached(resp):
+    # the page itself is always fetched again, so a plain reload shows the
+    # latest version; its scripts and styles carry their own version (static_url)
+    if resp.mimetype == "text/html":
+        resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.route("/api/version")
+def api_version():
+    resp = jsonify(version=app_version())
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
 
 
 @app.route("/api/items")
