@@ -1394,6 +1394,7 @@ async function afterScore(rec, result, blob) {
   }
 
   // session bookkeeping and feedback
+  if (s && saved && !result.noSpeech) noteMissedWords(s, item, saved.drill_words || []);
   if (s) {
     s.done.add(item.id);
     if (!s.firstTry.has(item.id)) s.firstTry.set(item.id, passed);
@@ -1959,7 +1960,28 @@ function showResult(item, r) {
 
 /* ---------- finishing a round ---------- */
 
-const TAIL_WORDS = 4;   // problem words practised after a round of sentences
+/* After a round of sentences, its own missed words while they are fresh, then
+   a few problem words due for review. */
+const TAIL_FRESH = 8;    // at most this many of the round's missed words
+const TAIL_REVIEW = 4;   // then this many due problem words not already in
+
+/* Words marked wrong in this round: how often, and which were still wrong in
+   the last try at their sentence (those come first). */
+function noteMissedWords(s, item, words) {
+  if (!s.missCount) { s.missCount = new Map(); s.lastMiss = new Map(); }
+  for (const w of words) s.missCount.set(w, (s.missCount.get(w) || 0) + 1);
+  s.lastMiss.set(item.id, new Set(words));
+}
+
+function roundWords(s) {
+  if (!s.missCount) return [];
+  const open = new Set();
+  for (const set of s.lastMiss.values()) for (const w of set) open.add(w);
+  return [...s.missCount.entries()]
+    .sort((a, b) => (open.has(b[0]) - open.has(a[0])) || (b[1] - a[1]))
+    .map(([w]) => w)
+    .slice(0, TAIL_FRESH);
+}
 
 async function finishSession(completed) {
   const s = state.session;
@@ -1981,21 +2003,25 @@ async function finishSession(completed) {
   if (s.tail && state.afterDrill) {
     const round = state.afterDrill;
     state.afterDrill = null;
-    round.tailWords = { done: s.done.size, passed: s.passed.size, total: s.main };
+    round.tailWords = { done: s.done.size, passed: s.passed.size, total: s.main, ...(round.tailMix || {}) };
     return showSummary(round, true);
   }
   return showSummary(s, completed);
 }
 
 async function startTailDrill(round) {
-  let words = [];
+  const fresh = roundWords(round);
+  let review = [];
   try {
     const p = await api("/api/progress");
-    words = p.words.due.map((w) => w.word).slice(0, TAIL_WORDS);
-  } catch { /* no drill then */ }
+    review = p.words.due.map((w) => w.word).filter((w) => !fresh.includes(w)).slice(0, TAIL_REVIEW);
+  } catch { /* the round's own words only, then */ }
+  const words = [...fresh, ...review];
   if (!words.length) return false;
   state.afterDrill = round;
-  toast(`顺手练 ${words.length} 个问题词，大约 1 分钟`, 3000);
+  round.tailMix = { fresh: fresh.length, review: review.length };
+  const parts = [fresh.length && `这一组说错的 ${fresh.length} 个`, review.length && `该复习的 ${review.length} 个`].filter(Boolean);
+  toast(`顺手练 ${words.length} 个词：${parts.join("，")}`, 3500);
   await sleep(600);
   startSession({ mode: "drill", tail: true, queue: words.map((w) => ({ id: "w:" + w, word: w, kind: "drill" })), pos: 0 });
   return true;
@@ -2005,6 +2031,21 @@ async function showSummary(s, completed) {
   let sum = null;
   try { sum = await api("/api/summary"); await loadToday(); } catch (e) { toast(e.message); }
   renderSummary(s, sum);
+  // more problem words, for when the drill felt too short: one press, no setting
+  const more = $("btn-sum-more");
+  more.hidden = true;
+  if (s.tailWords || s.mode === "drill") {
+    try {
+      const p = await api("/api/progress");
+      state.dueWords = p.words.due.map((w) => w.word);
+      const n = Math.min(DRILL_SIZE, state.dueWords.length);
+      if (n) {
+        more.textContent = `再练 ${n} 个问题词`;
+        more.onclick = () => startDrill();
+        more.hidden = false;
+      }
+    } catch { /* no extra batch then */ }
+  }
   switchView("summary");
   if (completed && s.done.size) {
     fx.stageUp();

@@ -12,6 +12,7 @@ from flask import Flask, jsonify, redirect, render_template, request, send_file,
 
 from config import Config
 from db import (ACHIEVEMENTS, STAGES, stuck_items, trend, Store, achievement_info, build_session, check_achievements,
+                drill_words,
                 item_schedule, streak)
 from parser import parse_file, tokens
 from pronounce import PhoneCompare, Pronouncer
@@ -236,6 +237,7 @@ def api_attempt():
         ok=True,
         item=item_view(item, stat, today),
         stage_before=before,
+        drill_words=drill_words(words, data["engine"]),
         achievements=_unlock_new(),
     )
 
