@@ -84,6 +84,19 @@ FUNCTION_WORDS = {
     "there's", "let's", "let", "don't", "doesn't", "didn't", "isn't", "aren't", "can't", "won't",
 }
 
+def drill_words(words, engine):
+    """Words marked wrong in one try that are worth drilling on their own.
+    Small function words are kept only when Azure judged them: Azure scores the
+    sounds against the sentence, so a red "the" is a real /ð/ problem; with the
+    other engines it is almost always the recogniser dropping the word."""
+    out = []
+    for w in words:
+        w = (w or "").lower()
+        if w and w not in out and (engine == "azure" or w not in FUNCTION_WORDS):
+            out.append(w)
+    return out
+
+
 ACHIEVEMENTS = {
     "first_pass": ("第一次达标", "第一句达标"),
     "first_100": ("满分", "第一次拿到 100 分"),

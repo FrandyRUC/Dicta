@@ -425,3 +425,13 @@ def test_page_is_never_cached_and_reports_its_version(client):
         os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))
     # static files keep their own caching
     assert client.get("/static/app.js").headers.get("Cache-Control") != "no-store"
+
+
+def test_attempt_returns_the_words_to_drill(client):
+    import app as app_module
+    item = app_module.load_content()[1][0]
+    body = {"item_id": item["id"], "score": 70, "problem_words": ["Metric", "the", "metric", "drift"]}
+    r = client.post("/api/attempts", json={**body, "engine": "browser"}).get_json()
+    assert r["drill_words"] == ["metric", "drift"]            # "the" is a recogniser drop here
+    r = client.post("/api/attempts", json={**body, "engine": "azure"}).get_json()
+    assert r["drill_words"] == ["metric", "the", "drift"]     # Azure heard a real /ð/ problem
