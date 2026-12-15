@@ -158,6 +158,7 @@ def api_today():
         done=today in store.done_days(),
         streak=current_streak(),
         attempts_today=store.today_count(),
+        usage=store.usage_today(Config.USAGE_IDLE_SECONDS),
     )
 
 
@@ -357,7 +358,7 @@ def api_summary():
         practised=len(practised),
         passed=len(passed),
         attempts=store.today_count(),
-        minutes=store.today_span_minutes(),
+        usage=store.usage_today(Config.USAGE_IDLE_SECONDS),
         streak=current_streak(),
         best=best,
     )
@@ -371,7 +372,8 @@ def api_trend():
     today = store.today()
     since = (today - timedelta(days=29)).isoformat()
     stats = store.item_stats(Config.PASS_SCORE)
-    return jsonify(days=trend(stats, store.daily_scores(since), today))
+    usage = store.usage(since, Config.USAGE_IDLE_SECONDS)
+    return jsonify(days=trend(stats, store.daily_scores(since), today, usage=usage))
 
 
 @app.route("/api/progress")
@@ -397,6 +399,7 @@ def api_progress():
         words=store.word_states(store.today()),
         stuck=stuck_items(items, stats),
         today=store.today_count(),
+        usage=store.usage_today(Config.USAGE_IDLE_SECONDS),
         streak=current_streak(),
         achievements=[{**achievement_info(k, sections), "unlocked_at": v["unlocked_at"]}
                       for k, v in sorted(unlocked.items(), key=lambda kv: kv[1]["unlocked_at"])],
@@ -438,6 +441,22 @@ def api_tts_forget():
     if removed:
         app.logger.info("dropped cached audio for %r", text)
     return jsonify(removed=removed)
+
+
+# ---------- time in use ----------
+
+@app.route("/api/activity", methods=["POST"])
+@login_required
+def api_activity():
+    """A heartbeat from the page: it was in use `ago_ms` ago, `speech_ms` spoken since the last one."""
+    data = request.get_json(silent=True, force=True) or {}
+    try:
+        ago_ms = min(60_000.0, max(0.0, float(data.get("ago_ms") or 0)))
+        speech_ms = int(min(300_000, max(0, float(data.get("speech_ms") or 0))))
+    except (TypeError, ValueError):
+        return jsonify(error="bad heartbeat"), 400
+    store.add_heartbeat(ago_ms / 1000, speech_ms)
+    return jsonify(ok=True)
 
 
 # ---------- self-check ----------

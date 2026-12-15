@@ -394,3 +394,15 @@ def test_client_log(client, caplog):
     assert r.status_code == 200
     assert any("tts_fallback" in m and "latency" in m for m in caplog.messages)
     assert client.post("/api/client-log", json={"event": "anything"}).status_code == 400
+
+
+def test_activity_heartbeats_show_up_as_usage(client):
+    import app as app_module
+    assert client.post("/api/activity", json={"ago_ms": 0, "speech_ms": 2000}).status_code == 200
+    assert client.post("/api/activity", data='{"ago_ms": 0}', content_type="text/plain").status_code == 200
+    assert client.post("/api/activity", json={"ago_ms": "x"}).status_code == 400
+    assert client.get("/api/today").get_json()["usage"]["speech_s"] == 2
+    days = client.get("/api/trend").get_json()["days"]
+    assert days[-1]["speech_s"] == 2 and "active_s" in days[0]
+    assert client.get("/api/progress").get_json()["usage"]["speech_s"] == 2
+    assert app_module.Config.USAGE_IDLE_SECONDS == 60

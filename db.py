@@ -48,6 +48,14 @@ CREATE TABLE IF NOT EXISTS translations (
     model TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
+-- heartbeats from the page while it is in use (see Store.usage); kept raw so
+-- the idle threshold can be changed later and past days recomputed
+CREATE TABLE IF NOT EXISTS activity (
+    ts REAL NOT NULL,            -- unix seconds of the last activity the beat reports
+    day TEXT NOT NULL,
+    speech_ms INTEGER NOT NULL DEFAULT 0   -- time spent speaking since the previous beat
+);
+CREATE INDEX IF NOT EXISTS idx_activity_day ON activity(day);
 CREATE TABLE IF NOT EXISTS recordings (
     item_id TEXT NOT NULL,
     kind TEXT NOT NULL,          -- first | latest
@@ -230,17 +238,40 @@ class Store:
             ).fetchone()
         return n
 
-    def today_span_minutes(self):
-        """Minutes between the first and last attempt today (rough practice time)."""
+    # ---------- time in use ----------
+
+    def add_heartbeat(self, ago_s=0.0, speech_ms=0):
+        """The page was in use `ago_s` seconds ago; `speech_ms` spoken since its last beat."""
+        when = self.now() - timedelta(seconds=ago_s)
         with self._conn() as conn:
-            row = conn.execute(
-                "SELECT MIN(created_at), MAX(created_at) FROM attempts WHERE day = ?",
-                (self.today().isoformat(),),
-            ).fetchone()
-        if not row[0]:
-            return 0
-        span = datetime.fromisoformat(row[1]) - datetime.fromisoformat(row[0])
-        return max(1, round(span.total_seconds() / 60))
+            conn.execute("INSERT INTO activity (ts, day, speech_ms) VALUES (?, ?, ?)",
+                         (when.timestamp(), when.date().isoformat(), int(speech_ms)))
+
+    def usage(self, since, idle_s):
+        """Per day from `since` (iso): seconds in use and seconds spoken.
+
+        Time in use is the sum of the gaps between consecutive heartbeats of a
+        day, counting only gaps of at most `idle_s`: a longer gap means nobody
+        was there, and none of it counts. Several tabs or devices only add
+        heartbeats, so time is not counted twice."""
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT day, ts, speech_ms FROM activity WHERE day >= ? ORDER BY ts", (since,)
+            ).fetchall()
+        out, last = {}, {}
+        for day, ts, speech in rows:
+            u = out.setdefault(day, {"active_s": 0.0, "speech_s": 0.0})
+            if day in last and 0 < ts - last[day] <= idle_s:
+                u["active_s"] += ts - last[day]
+            last[day] = ts
+            u["speech_s"] += speech / 1000
+        # speaking is always time in use, even where a beat was lost
+        return {d: {"active_s": round(max(u["active_s"], u["speech_s"])), "speech_s": round(u["speech_s"])}
+                for d, u in out.items()}
+
+    def usage_today(self, idle_s):
+        day = self.today().isoformat()
+        return self.usage(day, idle_s).get(day, {"active_s": 0, "speech_s": 0})
 
     # ---------- days & streak ----------
 
@@ -549,10 +580,10 @@ def achievement_info(key, sections=()):
     return {"key": key, "title": title, "desc": desc}
 
 
-def trend(stats, daily, today, days=30):
+def trend(stats, daily, today, days=30, usage=None):
     """Last `days` days: sentences said smoothly so far (stage 2 reached on or
-    before that day) and the day's attempts and average score.
-    `daily` maps day (iso) → (attempts, average score)."""
+    before that day), the day's attempts and average score, and time in use.
+    `daily` maps day (iso) → (attempts, average score); `usage` day → Store.usage()."""
     today = _day(today)
     reached = sorted(sorted(s["good_days"])[1] for s in stats.values() if len(s["good_days"]) >= 2)
     out, k = [], 0
@@ -564,5 +595,7 @@ def trend(stats, daily, today, days=30):
         while k < len(reached) and reached[k] <= iso:
             k += 1
         n, avg = daily.get(iso, (0, None))
-        out.append({"day": iso, "smooth": k, "attempts": n, "avg": round(avg) if avg is not None else None})
+        u = (usage or {}).get(iso, {})
+        out.append({"day": iso, "smooth": k, "attempts": n, "avg": round(avg) if avg is not None else None,
+                    "active_s": u.get("active_s", 0), "speech_s": u.get("speech_s", 0)})
     return out

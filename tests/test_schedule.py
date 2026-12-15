@@ -1,6 +1,6 @@
 from datetime import date
 
-from db import (build_session, check_achievements, item_schedule, item_stage, stats_from_rows,
+from db import (Store, build_session, check_achievements, item_schedule, item_stage, stats_from_rows,
                 stuck_items, streak, trend, weak_due)
 
 D = date(2026, 12, 13)
@@ -142,3 +142,37 @@ def test_trend_counts_smooth_sentences_by_day():
     # sentences smooth before the window are counted from its first day
     short = trend(st, {}, D, days=3)                       # 12-11 .. 12-13
     assert [x["smooth"] for x in short] == [1, 2, 2]
+
+
+def test_usage_counts_gaps_up_to_the_idle_limit(tmp_path):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    s = Store(tmp_path / "u.db")
+    tz = ZoneInfo("America/Vancouver")
+    base = datetime(2026, 12, 14, 20, 0, tzinfo=tz).timestamp()
+    # beats at 0, 15, 30, 45 s (in use), then away 5 min, then 300, 310 s
+    beats = [(0, 0), (15, 4000), (30, 0), (45, 2500), (345, 0), (355, 1000)]
+    with s._conn() as conn:
+        conn.executemany("INSERT INTO activity (ts, day, speech_ms) VALUES (?, ?, ?)",
+                         [(base + t, "2026-12-14", ms) for t, ms in beats])
+        # another tab beating in between adds nothing twice
+        conn.execute("INSERT INTO activity (ts, day, speech_ms) VALUES (?, ?, 0)", (base + 20, "2026-12-14"))
+    u = s.usage("2026-12-14", idle_s=60)["2026-12-14"]
+    assert u == {"active_s": 55, "speech_s": 8}     # 45 + 10; the 300 s gap is away
+    assert s.usage("2026-12-14", idle_s=400)["2026-12-14"]["active_s"] == 355
+    assert s.usage("2026-12-15", idle_s=60) == {}
+
+
+def test_heartbeat_records_the_activity_time(tmp_path):
+    s = Store(tmp_path / "h.db")
+    s.add_heartbeat(ago_s=0)
+    s.add_heartbeat(ago_s=0, speech_ms=3000)
+    u = s.usage_today(60)
+    assert u == {"active_s": 3, "speech_s": 3}   # two beats a moment apart; speaking counts as in use
+
+
+def test_speaking_time_is_never_more_than_time_in_use(tmp_path):
+    s = Store(tmp_path / "v.db")
+    s.add_heartbeat(ago_s=0, speech_ms=40000)      # one lone beat after a long answer
+    u = s.usage_today(60)
+    assert u == {"active_s": 40, "speech_s": 40}
