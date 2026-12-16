@@ -12,7 +12,7 @@ from flask import Flask, jsonify, redirect, render_template, request, send_file,
 
 from config import Config
 from db import (ACHIEVEMENTS, STAGES, stuck_items, trend, Store, achievement_info, build_session, check_achievements,
-                drill_words,
+                drill_words, is_technical,
                 item_schedule, streak)
 from parser import parse_file, tokens
 from pronounce import PhoneCompare, Pronouncer
@@ -46,6 +46,10 @@ def load_content():
             speakable.update(w.lower() for w in tokens(i["example"]))
             speakable.update(w.lower() for w in tokens(i["expression"]))
         _content_cache.update(mtime=mtime, sections=sections, items=items, speakable=speakable)
+        # abbreviations in the content: shown red when wrong, never drilled on their own
+        store.not_drilled = frozenset(
+            t.lower() for i in items for text in (i["example"], i["expression"])
+            for t in tokens(text) if is_technical(t))
     return _content_cache["sections"], _content_cache["items"]
 
 
@@ -237,7 +241,7 @@ def api_attempt():
         ok=True,
         item=item_view(item, stat, today),
         stage_before=before,
-        drill_words=drill_words(words, data["engine"]),
+        drill_words=drill_words(words, store.not_drilled),
         achievements=_unlock_new(),
     )
 

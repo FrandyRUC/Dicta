@@ -1,4 +1,5 @@
 import json
+import re
 import sqlite3
 from collections import Counter
 from datetime import date, datetime, timedelta
@@ -84,15 +85,22 @@ FUNCTION_WORDS = {
     "there's", "let's", "let", "don't", "doesn't", "didn't", "isn't", "aren't", "can't", "won't",
 }
 
-def drill_words(words, engine):
-    """Words marked wrong in one try that are worth drilling on their own.
-    Small function words are kept only when Azure judged them: Azure scores the
-    sounds against the sentence, so a red "the" is a real /ð/ problem; with the
-    other engines it is almost always the recogniser dropping the word."""
+def is_technical(token):
+    """An abbreviation or a name said letter by letter (MMoE, ESMM, SLO, DeepFM),
+    or anything with digits: same rule as isTechnical in static/match.js."""
+    return bool(re.search(r"[A-Z].*[A-Z]", token) or re.search(r"\d", token))
+
+
+def drill_words(words, skip=()):
+    """Of the words marked wrong in one try, those worth drilling on their own.
+    Never small function words: in a sentence they are said in their weak form
+    (a /ə/, the /ðə/), and on their own they come out as something else, the
+    letter A for "a". Never the words in `skip` (abbreviations; see
+    Store.not_drilled)."""
     out = []
     for w in words:
         w = (w or "").lower()
-        if w and w not in out and (engine == "azure" or w not in FUNCTION_WORDS):
+        if w and w not in out and w not in FUNCTION_WORDS and w not in skip:
             out.append(w)
     return out
 
@@ -168,11 +176,14 @@ class Store:
             (n,) = conn.execute("SELECT COUNT(*) FROM attempts").fetchone()
         return n
 
+    # words never drilled on their own: the content's abbreviations (set by the app)
+    not_drilled = frozenset()
+
     def problem_words(self, limit=30):
         """Words marked wrong in sentences since they were last drilled clean.
 
-        Small function words are left out: missing them is almost always the
-        browser recogniser dropping them, not a pronunciation problem.
+        Small function words are left out (see drill_words), and so are
+        abbreviations, which are said letter by letter: nothing to drill.
         """
         with self._conn() as conn:
             cleared = dict(conn.execute(
@@ -181,7 +192,7 @@ class Store:
             counts = Counter()
             for created_at, words in conn.execute("SELECT created_at, problem_words FROM attempts"):
                 for w in json.loads(words):
-                    if w in FUNCTION_WORDS:
+                    if w in FUNCTION_WORDS or w in self.not_drilled:
                         continue
                     if w in cleared and created_at <= cleared[w]:
                         continue

@@ -1667,7 +1667,7 @@ function mapUnitProblems(example, problemUnits) {
   let u = 0;
   tokens(example).forEach((tok, wi) => {
     for (const _ of tokenUnits(tok)) {
-      if (problemUnits.has(u)) { problems.add(wi); words.add(norm(tok)); }
+      if (problemUnits.has(u)) { problems.add(wi); if (!isTechnical(tok)) words.add(norm(tok)); }
       u++;
     }
   });
@@ -1725,7 +1725,7 @@ function azureRecognizer(SDK, token, region, item, audioConfig) {
   const recognizer = new SDK.SpeechRecognizer(speechConfig, audioConfig);
   // phonemes in IPA, so the sounds to watch can be shown as they are written
   const pa = SDK.PronunciationAssessmentConfig.fromJSON(JSON.stringify({
-    referenceText: item.example,
+    referenceText: azureReference(item.example),
     gradingSystem: "HundredMark",
     granularity: "Phoneme",
     phonemeAlphabet: "IPA",
@@ -1864,7 +1864,8 @@ function azureOutcome(SDK, result, item) {
     heard: detail && (detail.Lexical || detail.Display) || "",
     focus: a.focus,
     timingLines: item.isWord ? null : describeTiming(a.timing),
-    ...mapUnitProblems(item.example, a.problemUnits),
+    problems: a.problems,
+    problemWords: a.problemWords,
     message: a.focus.size ? "红色的词读得不准，下面标出了要注意的音；点词可以单独听。" : "",
   };
   if (item.isWord && a.focus.size) out.segments = a.focus.get(0).segments;
