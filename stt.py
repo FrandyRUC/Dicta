@@ -61,7 +61,7 @@ def _multipart(fields, file_field, filename, mime, blob):
     return b"".join(parts), f"multipart/form-data; boundary={boundary}"
 
 
-def openai_transcribe(blob, mime, filename, key, model, prompt):
+def openai_transcribe(blob, mime, filename, key, model, prompt, timeout=30):
     fields = {"model": model, "language": "en", "response_format": "json"}
     if prompt:
         fields["prompt"] = prompt
@@ -69,7 +69,7 @@ def openai_transcribe(blob, mime, filename, key, model, prompt):
     try:
         raw = _with_retries(lambda: _post(
             "https://api.openai.com/v1/audio/transcriptions", body,
-            {"Authorization": f"Bearer {key}", "Content-Type": ctype}, timeout=30,
+            {"Authorization": f"Bearer {key}", "Content-Type": ctype}, timeout=timeout,
         ))
     except TTSError as exc:
         raise STTError(str(exc)) from exc
@@ -85,8 +85,9 @@ class Transcriber:
     def enabled(self):
         return bool(self.config.OPENAI_API_KEY) and self.config.STT_PROVIDER in ("auto", "openai")
 
-    def transcribe(self, blob, mime, filename, reference):
+    def transcribe(self, blob, mime, filename, reference, timeout=30):
         prompt = prompt_for(reference)
+        extra = {"timeout": timeout} if timeout != 30 else {}   # long answers take longer
         text = self.call(blob, mime, filename, self.config.OPENAI_API_KEY,
-                         self.config.OPENAI_STT_MODEL, prompt)
+                         self.config.OPENAI_STT_MODEL, prompt, **extra)
         return "" if is_echo(text, prompt) else text

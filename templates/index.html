@@ -149,6 +149,13 @@
     <!-- Progress -->
     <section id="view-progress" class="view" hidden>
       <div class="stats" id="stats"></div>
+      <div class="assess-entry" id="assess-entry">
+        <div>
+          <h2>月度测评</h2>
+          <p class="hint" id="assess-entry-text"></p>
+        </div>
+        <button class="btn" id="btn-assess-open">去测评</button>
+      </div>
       <h2>最近 30 天</h2>
       <div class="trend">
         <figure class="chart">
@@ -197,6 +204,34 @@
       </details>
     </section>
 
+    <!-- Monthly assessment -->
+    <section id="view-assess" class="view" hidden>
+      <h1>月度测评</h1>
+      <div id="assess-home">
+        <p class="hint">三道固定的题，不在题库里，平时也不练。只听题目、自己组织语言回答，每月录一次，看说得是不是越来越流利。每道题限时 2 到 3 分钟，一共 8 分钟左右。</p>
+        <p class="hint">题目会先读给你听。听不清可以再听，实在需要也可以看题目文字（会记下来）。准备好了就开始答，答完点「答完了」，或者等时间到。</p>
+        <button class="btn start" id="btn-assess-start">开始测评</button>
+        <div id="assess-results"></div>
+      </div>
+      <div id="assess-run" hidden>
+        <div class="card assess-card">
+          <div class="card-head"><span class="kicker" id="assess-kicker"></span></div>
+          <p class="assess-text" id="assess-text" hidden></p>
+          <div class="assess-actions" id="assess-before">
+            <button class="btn" id="btn-assess-listen">🔈 再听一遍</button>
+            <button class="btn" id="btn-assess-show">显示题目</button>
+            <button class="btn start" id="btn-assess-answer">● 开始回答</button>
+          </div>
+          <div class="assess-recording" id="assess-recording" hidden>
+            <div class="assess-clock"><b id="assess-time">0:00</b> <span id="assess-limit"></span></div>
+            <div class="level"><i id="assess-level"></i></div>
+            <button class="btn start" id="btn-assess-done">■ 答完了</button>
+          </div>
+          <p class="assess-status" id="assess-status"></p>
+        </div>
+      </div>
+    </section>
+
     <!-- Self-check -->
     <section id="view-check" class="view" hidden>
       <h1>自检</h1>
@@ -222,5 +257,6 @@
   <script src="{{ static_url('app.js') }}" defer></script>
   <script src="{{ static_url('activity.js') }}" defer></script>
   <script src="{{ static_url('selfcheck.js') }}" defer></script>
+  <script src="{{ static_url('assess.js') }}" defer></script>
 </body>
 </html>

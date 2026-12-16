@@ -2147,6 +2147,7 @@ function badgeHtml(a) {
 
 async function renderProgress() {
   await flushActivity();
+  renderAssessEntry();
   const p = await api("/api/progress");
   const t = p.totals;
   renderStreak(p.streak);
@@ -2364,8 +2365,10 @@ function reloadIfSafe() {
 function switchView(name) {
   state.view = name;
   for (const t of document.querySelectorAll(".tab"))
-    t.classList.toggle("active", t.dataset.view === name || (!["progress", "check"].includes(name) && t.dataset.view === "home"));
-  for (const v of ["home", "practice", "summary", "progress", "check"]) $("view-" + v).hidden = v !== name;
+    t.classList.toggle("active", t.dataset.view === name || (name === "assess" && t.dataset.view === "progress") ||
+      (!["progress", "check", "assess"].includes(name) && t.dataset.view === "home"));
+  for (const v of ["home", "practice", "summary", "progress", "check", "assess"]) $("view-" + v).hidden = v !== name;
+  if (name !== "assess" && typeof cancelAssessAnswer === "function") cancelAssessAnswer();
   if (name !== "practice") { cancelAuto(); stopSpeech(); }
   if (name === "progress") renderProgress().catch((e) => toast(e.message));
   if (name === "home") loadToday().then(renderHome).catch((e) => toast(e.message));

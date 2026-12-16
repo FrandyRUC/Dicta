@@ -57,6 +57,27 @@ CREATE TABLE IF NOT EXISTS activity (
     speech_ms INTEGER NOT NULL DEFAULT 0   -- time spent speaking since the previous beat
 );
 CREATE INDEX IF NOT EXISTS idx_activity_day ON activity(day);
+-- monthly assessment answers (see assess.py); the audio is kept, so the
+-- measures can be worked out again later
+CREATE TABLE IF NOT EXISTS assessments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run TEXT NOT NULL,           -- one sitting
+    question_set TEXT NOT NULL,
+    question TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    day TEXT NOT NULL,
+    filename TEXT NOT NULL,
+    mime TEXT NOT NULL,
+    answer_s REAL,               -- from pressing start to stopping
+    speech_s REAL,               -- first to last sound of speech
+    pauses INTEGER,              -- silences of 0.5 s or more inside that
+    long_pauses INTEGER,         -- of those, 2 s or more
+    longest_pause_s REAL,
+    words INTEGER,
+    transcript TEXT,
+    listens INTEGER,             -- times the question was played
+    text_shown INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS recordings (
     item_id TEXT NOT NULL,
     kind TEXT NOT NULL,          -- first | latest
@@ -261,6 +282,27 @@ class Store:
                 "SELECT COUNT(*) FROM attempts WHERE day = ?", (self.today().isoformat(),)
             ).fetchone()
         return n
+
+    # ---------- monthly assessment ----------
+
+    _ASSESS_FIELDS = ("run", "question_set", "question", "filename", "mime", "answer_s", "speech_s",
+                      "pauses", "long_pauses", "longest_pause_s", "words", "transcript", "listens", "text_shown")
+
+    def add_assessment(self, **fields):
+        now = self.now()
+        cols = [f for f in self._ASSESS_FIELDS if f in fields]
+        with self._conn() as conn:
+            cur = conn.execute(
+                f"INSERT INTO assessments (created_at, day, {', '.join(cols)}) "
+                f"VALUES (?, ?, {', '.join('?' for _ in cols)})",
+                (now.isoformat(timespec="seconds"), now.date().isoformat(), *[fields[c] for c in cols]))
+            return cur.lastrowid
+
+    def assessments(self):
+        """Every answer, oldest first."""
+        with self._conn() as conn:
+            conn.row_factory = sqlite3.Row
+            return [dict(r) for r in conn.execute("SELECT * FROM assessments ORDER BY id")]
 
     # ---------- time in use ----------
 
