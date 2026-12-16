@@ -14,6 +14,7 @@ from config import Config
 from db import (ACHIEVEMENTS, STAGES, stuck_items, trend, Store, achievement_info, build_session, check_achievements,
                 drill_words, is_technical,
                 item_schedule, streak)
+import assess
 from parser import parse_file, tokens
 from pronounce import PhoneCompare, Pronouncer
 from stt import STTError, Transcriber
@@ -45,6 +46,7 @@ def load_content():
             speakable.add(i["expression"].strip())
             speakable.update(w.lower() for w in tokens(i["example"]))
             speakable.update(w.lower() for w in tokens(i["expression"]))
+        speakable.update(q["text"] for q in assess.QUESTIONS)      # the assessment's questions are read aloud
         _content_cache.update(mtime=mtime, sections=sections, items=items, speakable=speakable)
         # abbreviations in the content: shown red when wrong, never drilled on their own
         store.not_drilled = frozenset(
@@ -476,6 +478,105 @@ def api_tts_forget():
     if removed:
         app.logger.info("dropped cached audio for %r", text)
     return jsonify(removed=removed)
+
+
+# ---------- monthly assessment ----------
+
+_MAX_ANSWER = 16 * 1024 * 1024          # a three-minute answer, with room to spare
+
+
+def _answer_view(row):
+    view = {k: row[k] for k in ("id", "question", "answer_s", "speech_s", "pauses", "long_pauses",
+                                "longest_pause_s", "words", "listens")}
+    view.update(assess.measures(row), text_shown=bool(row["text_shown"]), has_transcript=bool(row["transcript"]))
+    return view
+
+
+@app.route("/api/assessment")
+@login_required
+def api_assessment():
+    """The questions, and every sitting so far (newest first) with its answers."""
+    runs = {}
+    for row in store.assessments():
+        if row["question_set"] != assess.QUESTION_SET:
+            continue                     # another set of questions: not comparable
+        r = runs.setdefault(row["run"], {"run": row["run"], "day": row["day"], "answers": []})
+        r["answers"].append(_answer_view(row))
+    return jsonify(questions=assess.QUESTIONS, question_set=assess.QUESTION_SET,
+                   runs=sorted(runs.values(), key=lambda r: r["run"], reverse=True),
+                   transcribes=transcriber.enabled)
+
+
+@app.route("/api/assessment", methods=["POST"])
+@login_required
+def api_add_assessment():
+    """One answer: keep the audio, write down what was said, count the words."""
+    run = (request.form.get("run") or "").strip()
+    question = request.form.get("question") or ""
+    if not re.fullmatch(r"[0-9T:\-]{10,25}", run) or question not in assess.QUESTION_IDS:
+        return jsonify(error="unknown run or question"), 400
+    f = request.files.get("audio")
+    mime = ((f.mimetype if f else "") or "").split(";")[0].strip().lower()
+    ext = _AUDIO_TYPES.get(mime)
+    if not ext:
+        return jsonify(error="unsupported audio type"), 400
+    blob = f.read(_MAX_ANSWER + 1)
+    if not blob or len(blob) > _MAX_ANSWER:
+        return jsonify(error="recording empty or too large"), 400
+
+    def num(name, cast=float):
+        try:
+            v = request.form.get(name)
+            return cast(v) if v not in (None, "") else None
+        except ValueError:
+            return None
+
+    folder = Config.RECORDINGS_DIR / "assessments" / run.replace(":", "")
+    folder.mkdir(parents=True, exist_ok=True)
+    filename = f"{question}.{ext}"
+    (folder / filename).write_bytes(blob)
+
+    transcript, words = None, None
+    if transcriber.enabled:
+        try:
+            transcript = transcriber.transcribe(blob, mime, filename, "", timeout=120)
+            words = len(tokens(transcript))
+        except STTError as exc:
+            app.logger.warning("assessment transcription failed: %s", exc)
+    aid = store.add_assessment(
+        run=run, question_set=assess.QUESTION_SET, question=question, filename=filename, mime=mime,
+        answer_s=num("answer_s"), speech_s=num("speech_s"), pauses=num("pauses", int),
+        long_pauses=num("long_pauses", int), longest_pause_s=num("longest_pause_s"),
+        words=words, transcript=transcript, listens=num("listens", int),
+        text_shown=1 if request.form.get("text_shown") == "1" else 0)
+    row = next(r for r in store.assessments() if r["id"] == aid)
+    return jsonify(answer=_answer_view(row), transcribed=transcript is not None)
+
+
+def _assessment_row(aid):
+    return next((r for r in store.assessments() if r["id"] == aid), None)
+
+
+@app.route("/api/assessment/<int:aid>/audio")
+@login_required
+def api_assessment_audio(aid):
+    row = _assessment_row(aid)
+    path = row and Config.RECORDINGS_DIR / "assessments" / row["run"].replace(":", "") / row["filename"]
+    if not path or not path.is_file():
+        return jsonify(error="no recording"), 404
+    resp = send_file(path, mimetype=row["mime"], conditional=True)
+    resp.headers["Cache-Control"] = "private, no-cache"
+    return resp
+
+
+@app.route("/api/assessment/<int:aid>/transcript")
+@login_required
+def api_assessment_transcript(aid):
+    """Only asked for when the user has chosen to see what was heard."""
+    row = _assessment_row(aid)
+    if not row:
+        return jsonify(error="unknown answer"), 404
+    return jsonify(text=row["transcript"] or "")
 
 
 # ---------- time in use ----------

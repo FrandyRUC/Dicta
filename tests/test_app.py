@@ -1,4 +1,5 @@
 import importlib
+import io
 import os
 
 import pytest
@@ -449,3 +450,33 @@ def test_abbreviations_are_never_drilled(client, monkeypatch):
     client.post("/api/attempts", json={"item_id": item["id"], "engine": "azure", "score": 60, "problem_words": ["mmoe", "gating"]})
     words = [w for w, _ in app_module.store.problem_words()]
     assert "gating" in words and "mmoe" not in words
+
+
+def test_assessment_answers_are_kept_and_measured(client, monkeypatch, tmp_path):
+    import app as app_module
+    import assess
+    monkeypatch.setattr(app_module.Config, "RECORDINGS_DIR", tmp_path)
+    monkeypatch.setattr(app_module.transcriber, "call",
+                        lambda blob, mime, fn, key, model, prompt, **kw: "first we look at the goal then the metrics")
+    monkeypatch.setattr(type(app_module.transcriber), "enabled", property(lambda self: True))
+    d = client.get("/api/assessment").get_json()
+    assert [q["id"] for q in d["questions"]] == ["design", "judgement", "experience"] and d["runs"] == []
+    # the questions can be read aloud
+    app_module.load_content()
+    assert all(q["text"] in app_module._content_cache["speakable"] for q in assess.QUESTIONS)
+
+    form = {"run": "2026-12-15T18:30", "question": "design", "answer_s": "95.2", "speech_s": "60",
+            "pauses": "5", "long_pauses": "1", "longest_pause_s": "2.4", "listens": "2", "text_shown": "0",
+            "audio": (io.BytesIO(b"webm-bytes"), "answer.webm", "audio/webm")}
+    r = client.post("/api/assessment", data=form, content_type="multipart/form-data").get_json()
+    a = r["answer"]
+    assert r["transcribed"] and a["words"] == 9 and a["wpm"] == 9 and a["pauses_per_min"] == 5.0
+    assert a["mean_run"] == 1.5 and a["long_pauses"] == 1 and not a["text_shown"]
+
+    runs = client.get("/api/assessment").get_json()["runs"]
+    assert len(runs) == 1 and runs[0]["day"] and runs[0]["answers"][0]["id"] == a["id"]
+    assert client.get(f"/api/assessment/{a['id']}/audio").data == b"webm-bytes"
+    assert "metrics" in client.get(f"/api/assessment/{a['id']}/transcript").get_json()["text"]
+
+    bad = dict(form, question="nope", audio=(io.BytesIO(b"x"), "a.webm", "audio/webm"))
+    assert client.post("/api/assessment", data=bad, content_type="multipart/form-data").status_code == 400
