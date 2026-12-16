@@ -648,11 +648,20 @@ function renderHome() {
   } else {
     $("hero-kicker").textContent = t.done ? "今天的任务完成了 ✓" : "今天没有到期的句子";
     $("hero-title").textContent = t.done ? `连续 ${t.streak} 天` : "可以加练一组";
-    $("hero-plan").textContent = t.new_left
-      ? `还有 ${t.new_left} 个新句没学。想多练就再来一组。`
-      : "所有句子都学过了，复习会按时间自动出现。";
-    btn.textContent = t.new_left ? `再来一组（+${t.new_per_day} 新句）` : "回顾进度";
-    btn.dataset.action = t.new_left ? "more" : "progress";
+    const x = t.extra_round || { queue: [], counts: {} };
+    if (t.new_left) {
+      $("hero-plan").textContent = `还有 ${t.new_left} 个新句没学。想多练就再来一组。`;
+      btn.textContent = `再来一组（+${t.new_per_day} 新句）`;
+      btn.dataset.action = "more";
+    } else if (x.queue.length) {
+      $("hero-plan").textContent = extraPlan(x);
+      btn.textContent = `加练一组（${x.queue.length} 句）`;
+      btn.dataset.action = "extra";
+    } else {
+      $("hero-plan").textContent = "所有句子都学过了，复习会按时间自动出现。";
+      btn.textContent = "回顾进度";
+      btn.dataset.action = "progress";
+    }
     $("hero-hint").hidden = true;
   }
   const u = t.usage || {};
@@ -661,6 +670,24 @@ function renderHome() {
   renderPlanSettings();
   renderLegend($("legend"));
   renderMap($("home-map"));
+}
+
+/* What a practice-more round holds, in a line. */
+function extraPlan(x) {
+  const c = x.counts;
+  const parts = [];
+  if (c.upgrade) parts.push(`${c.upgrade} 句练过就能升到 ★★`);
+  if (c.weak) parts.push(`${c.weak} 句还没达标`);
+  if (c.polish) parts.push(`${c.polish} 句分数偏低的再巩固`);
+  return "系统已经挑好了：" + parts.join("，") + "。";
+}
+
+/* Practise more once today is done: the round the server picked. */
+async function startExtra() {
+  await loadToday();
+  const x = state.today.extra_round;
+  if (!x || !x.queue.length) { renderHome(); return; }
+  startSession({ mode: "extra", queue: x.queue.map((q) => ({ ...q })), pos: 0 });
 }
 
 async function moreRound() {
@@ -807,6 +834,7 @@ function renderRunbar() {
     const sec = state.sections.find((x) => x.number === s.section);
     label = `自由练习 · 第 ${s.section} 节${sec ? " " + sec.title.split(" — ")[0] : ""}`;
   } else if (s.mode === "drill") label = s.tail ? "顺手练几个问题词" : "问题词单练";
+  else if (s.mode === "extra") label = "加练";
   else if (s.mode === "list") label = s.label;
   $("run-label").textContent = label;
   renderAutoButton();
@@ -1991,12 +2019,14 @@ async function finishSession(completed) {
   stopSpeech();
   if (state.recording) await stopRecording();
   s.completed = completed;
-  if (s.mode === "today" && completed && s.done.size) {
-    try {
-      const r = await api("/api/day-done", { method: "POST" });
-      renderStreak(r.streak);
-      for (const a of r.achievements) { s.badges.push(a); setTimeout(() => popBadge(a), 900); }
-    } catch (e) { toast(e.message); }
+  if ((s.mode === "today" || s.mode === "extra") && completed && s.done.size) {
+    if (s.mode === "today") {
+      try {
+        const r = await api("/api/day-done", { method: "POST" });
+        renderStreak(r.streak);
+        for (const a of r.achievements) { s.badges.push(a); setTimeout(() => popBadge(a), 900); }
+      } catch (e) { toast(e.message); }
+    }
     // a minute on the top problem words, then the summary of both
     if (await startTailDrill(s)) return;
   }
@@ -2062,6 +2092,7 @@ function renderSummary(s, sum) {
     if (s.mode === "today") title = s.wasDone ? "这一组练完了 🎉" : "今天的任务完成了 🎉";
     else if (s.mode === "free") title = `第 ${s.section} 节练完了 🎉`;
     else if (s.mode === "list") title = "这几句练完了";
+    else if (s.mode === "extra") title = "加练完成 🎉";
     else title = "问题词练完了 🎉";
   }
   $("sum-title").textContent = title;
@@ -2133,6 +2164,9 @@ function renderSummary(s, sum) {
   } else if (state.today && state.today.new_left) {
     primary.textContent = `再来一组（+${state.today.new_per_day} 新句）`;
     primary.onclick = moreRound;
+  } else if (state.today && state.today.extra_round && state.today.extra_round.queue.length) {
+    primary.textContent = `加练一组（${state.today.extra_round.queue.length} 句）`;
+    primary.onclick = startExtra;
   } else {
     primary.textContent = "回顾进度";
     primary.onclick = () => switchView("progress");
@@ -2397,6 +2431,7 @@ function wire() {
   $("btn-start").addEventListener("click", () => {
     const a = $("btn-start").dataset.action;
     if (a === "more") moreRound();
+    else if (a === "extra") startExtra();
     else if (a === "progress") switchView("progress");
     else startToday();
   });

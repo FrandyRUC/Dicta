@@ -12,6 +12,7 @@ from flask import Flask, jsonify, redirect, render_template, request, send_file,
 
 from config import Config
 from db import (ACHIEVEMENTS, STAGES, stuck_items, trend, Store, achievement_info, build_session, check_achievements,
+                extra_round,
                 drill_words, is_technical,
                 item_schedule, streak)
 import assess
@@ -186,8 +187,11 @@ def api_today():
     new_per_day = arg("new", Config.NEW_PER_DAY, 30)
     size = max(1, arg("size", Config.SESSION_SIZE, 40))
     session_ = build_session(items, stats, today, new_per_day, size, extra)
+    # nothing left for today: a round picked to practise more, one press away
+    more = extra_round(items, stats, today, size) if not session_["queue"] else {"queue": [], "counts": {}}
     return jsonify(
         **session_,
+        extra_round=more,
         new_per_day=new_per_day,
         size=size,
         day=today.isoformat(),

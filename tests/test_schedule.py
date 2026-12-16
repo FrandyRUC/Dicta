@@ -176,3 +176,26 @@ def test_speaking_time_is_never_more_than_time_in_use(tmp_path):
     s.add_heartbeat(ago_s=0, speech_ms=40000)      # one lone beat after a long answer
     u = s.usage_today(60)
     assert u == {"active_s": 40, "speech_s": 40}
+
+
+def test_extra_round_picks_what_is_most_worth_practising():
+    from db import extra_round
+    items = [{"id": f"s{i}"} for i in range(7)]
+    today, yday = "2026-12-15", "2026-12-14"
+
+    def st(days, good, last, first=yday):
+        return {"days": set(days), "good_days": set(good), "last": last, "first_day": first,
+                "attempts": len(days), "best": last, "last_at": max(days)}
+    stats = {
+        "s0": st([yday], [yday], 90),                          # read once yesterday: passing today upgrades it
+        "s1": st([yday, today], [yday], 70),                   # same, but already tried today
+        "s2": st([today], [today], 88, first=today),           # read once today: today cannot upgrade it
+        "s3": st([yday], [], 50),                              # never passed
+        "s4": st(["2026-12-10", "2026-12-12"], ["2026-12-10", "2026-12-12"], 81),   # said smoothly, low score
+        "s5": st(["2026-12-10", "2026-12-12"], ["2026-12-10", "2026-12-12"], 97),   # said smoothly, high score
+    }                                                          # s6: new, left to today's rounds
+    r = extra_round(items, stats, today, size=10)
+    # within each kind, not tried today first: s2 (tried today) goes last
+    assert [q["id"] for q in r["queue"]] == ["s0", "s1", "s3", "s4", "s5", "s2"]
+    assert r["counts"] == {"upgrade": 2, "weak": 1, "polish": 3}
+    assert len(extra_round(items, stats, today, size=3)["queue"]) == 3
