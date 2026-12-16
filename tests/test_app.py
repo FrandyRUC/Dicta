@@ -430,8 +430,22 @@ def test_page_is_never_cached_and_reports_its_version(client):
 def test_attempt_returns_the_words_to_drill(client):
     import app as app_module
     item = app_module.load_content()[1][0]
-    body = {"item_id": item["id"], "score": 70, "problem_words": ["Metric", "the", "metric", "drift"]}
-    r = client.post("/api/attempts", json={**body, "engine": "browser"}).get_json()
-    assert r["drill_words"] == ["metric", "drift"]            # "the" is a recogniser drop here
-    r = client.post("/api/attempts", json={**body, "engine": "azure"}).get_json()
-    assert r["drill_words"] == ["metric", "the", "drift"]     # Azure heard a real /ð/ problem
+    body = {"item_id": item["id"], "score": 70, "problem_words": ["Metric", "the", "a", "metric", "drift"]}
+    for engine in ("browser", "azure"):
+        r = client.post("/api/attempts", json={**body, "engine": engine}).get_json()
+        # small words are never drilled alone: on their own they are not said as in the sentence
+        assert r["drill_words"] == ["metric", "drift"], engine
+
+
+def test_abbreviations_are_never_drilled(client, monkeypatch):
+    import app as app_module
+    from db import drill_words, is_technical
+    assert [t for t in ["MMoE", "ESMM", "SLO", "DeepFM", "P99", "PyTorch", "latency", "Latency"] if is_technical(t)] == \
+        ["MMoE", "ESMM", "SLO", "DeepFM", "P99", "PyTorch"]
+    assert drill_words(["mmoe", "latency", "slo"], skip={"mmoe", "slo"}) == ["latency"]
+    # the content's abbreviations are known to the store, and old problem words like them drop out
+    item = app_module.load_content()[1][0]          # loading the content sets not_drilled; then pretend MMoE is in it
+    monkeypatch.setattr(app_module.store, "not_drilled", frozenset({"mmoe"}))
+    client.post("/api/attempts", json={"item_id": item["id"], "engine": "azure", "score": 60, "problem_words": ["mmoe", "gating"]})
+    words = [w for w, _ in app_module.store.problem_words()]
+    assert "gating" in words and "mmoe" not in words

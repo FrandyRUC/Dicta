@@ -48,6 +48,34 @@ check("problem words: mispronounced, and the omitted one", () => {
   assert.deepStrictEqual(words(S, r.problemUnits), ["rolled", "the"]);
 });
 
+check("words to drill: said wrong, not the omitted one", () => {
+  const r = analyzeAzure(S, detail);
+  assert.deepStrictEqual([...r.problems].sort((a, b) => a - b), [1, 6]);   // rolled, the (both red)
+  assert.deepStrictEqual(r.problemWords, ["rolled"]);                      // the omitted "the" is not drilled
+});
+
+check("abbreviations are said letter by letter", () => {
+  const cases = { MMoE: "M M O E", ESMM: "E S M M", SLO: "S L O", DeepFM: "Deep F M", XGBoost: "X G Boost",
+                  LLMs: "L L M", P99: "P 99", PyTorch: "PyTorch", "GPT-4": "G P T 4", CoT: "C O T" };
+  for (const [tok, said] of Object.entries(cases)) assert.strictEqual(spokenParts(tok).join(" "), said, tok);
+  assert.strictEqual(azureReference("We used MMoE, not ESMM; the SLO held."), "We used M M O E, not E S M M; the S L O held.");
+});
+
+check("an abbreviation scored by its letters: shown red, never drilled", () => {
+  const A = "We compared MMoE with a shared bottom.";
+  const d = { PronunciationAssessment: { AccuracyScore: 80, PronScore: 80 }, Words: [
+    word("we", 0.1, 0.2, 95), word("compared", 0.3, 0.4, 92),
+    word("m", 0.8, 0.2, 90), word("m", 1.0, 0.2, 35, { error: "Mispronunciation" }), word("o", 1.2, 0.2, 88), word("e", 1.4, 0.2, 91),
+    word("with", 1.7, 0.2, 93), word("a", 1.9, 0.1, 90), word("shared", 2.0, 0.3, 40, { error: "Mispronunciation" }),
+    word("bottom", 2.4, 0.3, 94)] };
+  const r = analyzeAzure(A, d);
+  assert.deepStrictEqual([...r.problems].sort((a, b) => a - b), [2, 5]);   // MMoE (one letter off), shared
+  assert.deepStrictEqual(r.problemWords, ["shared"]);
+  // all letters fine: MMoE is not red at all
+  const ok = { ...d, Words: d.Words.map((w) => (w.Word === "m" ? word("m", 1, 0.2, 90) : w)) };
+  assert.deepStrictEqual([...analyzeAzure(A, ok).problems], [5]);
+});
+
 check("the sound to watch is marked in Azure's IPA", () => {
   const r = analyzeAzure(S, detail);
   const f = r.focus.get(1);

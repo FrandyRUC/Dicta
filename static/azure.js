@@ -3,7 +3,7 @@
 /* Reading an Azure pronunciation-assessment result (the NBest[0] JSON).
    Free of the DOM and of the Speech SDK so it can be tested with sample
    results (tests/azure_test.js). Needs match.js (tokens, tokenUnits, norm,
-   lcsMatch). */
+   azureUnits, isTechnical, lcsMatch). */
 
 const TICKS = 1e7;            // Azure offsets and durations are in 100 ns
 const PAUSE_SEC = 0.5;        // a gap between words longer than this is a pause
@@ -21,10 +21,11 @@ function analyzeAzure(sentence, detail, isWord = false) {
   const scores = pa(detail);
   const assessed = words.filter((w) => pa(w).ErrorType !== "Insertion");
 
-  // the sentence's units against Azure's words, compared the same way as elsewhere
+  // the sentence's units against Azure's words, compared the same way as elsewhere;
+  // an abbreviation was sent spelled out (azureReference), so it is compared letter by letter
   const toks = tokens(sentence);
   const target = [], unitTok = [];
-  toks.forEach((tok, wi) => { for (const u of tokenUnits(tok)) { target.push(u); unitTok.push(wi); } });
+  toks.forEach((tok, wi) => { for (const u of azureUnits(tok)) { target.push(u); unitTok.push(wi); } });
   const azUnits = [], owner = [];
   assessed.forEach((w, k) => {
     for (const u of tokenUnits(String(w.Word || "").replace(/[^A-Za-z0-9'’\-]/g, ""))) { azUnits.push(u); owner.push(k); }
@@ -32,14 +33,19 @@ function analyzeAzure(sentence, detail, isWord = false) {
   const pairs = lcsMatch(target, azUnits);
 
   const problemUnits = new Set();
+  const problems = new Set();                     // word indices shown red
+  const misspoken = new Set();                    // of those, said but said wrong (not left out)
   const focus = new Map();                        // word index → {word, segments}
   for (let ti = 0; ti < target.length; ti++) {
-    if (!pairs.has(ti)) { problemUnits.add(ti); continue; }
+    if (!pairs.has(ti)) { problemUnits.add(ti); problems.add(unitTok[ti]); continue; }
     const w = assessed[owner[pairs.get(ti)]];
     const p = pa(w);
-    const bad = p.ErrorType === "Mispronunciation" || p.ErrorType === "Omission" || (p.AccuracyScore ?? 100) < 60;
+    const omitted = p.ErrorType === "Omission";
+    const bad = omitted || p.ErrorType === "Mispronunciation" || (p.AccuracyScore ?? 100) < 60;
     if (!bad) continue;
     problemUnits.add(ti);
+    problems.add(unitTok[ti]);
+    if (!omitted) misspoken.add(unitTok[ti]);
     const phonemes = (w.Phonemes || []).filter((x) => x.Phoneme);
     if (phonemes.length && !focus.has(unitTok[ti])) {
       const accs = phonemes.map((x) => pa(x).AccuracyScore ?? 100);
@@ -76,6 +82,11 @@ function analyzeAzure(sentence, detail, isWord = false) {
     completeness: isWord ? null : round(scores.CompletenessScore),
     prosody: isWord ? null : round(scores.ProsodyScore),
     problemUnits,
+    problems,
+    // words worth drilling on their own: said wrong, not left out, and not an
+    // abbreviation or a name with digits (said letter by letter, nothing to drill)
+    problemWords: [...new Set([...misspoken].sort((a, b) => a - b)
+      .filter((wi) => !isTechnical(toks[wi])).map((wi) => norm(toks[wi])))],
     focus,
     timing: { wpm, pauses, unexpectedBreak, missingBreak, monotone },
   };

@@ -48,6 +48,36 @@ function isTechnical(word) {
   return /[A-Z].*[A-Z]/.test(word) || /\d/.test(word);
 }
 
+/* How a technical token is said, as words Azure can expect: an abbreviation's
+   letters apart (MMoE → M M O E, SLO → S L O, LLMs → L L M), a word part kept
+   (DeepFM → Deep F M, XGBoost → X G Boost), digits apart from letters
+   (P99 → P 99). Names with no run of capitals (PyTorch) are left as they are. */
+function spokenParts(tok) {
+  const parts = [];
+  for (const piece of tok.split(/[-‐]/)) {
+    if (!piece) continue;
+    if (/^[A-Z]+(?:o[A-Z]+)+$/.test(piece)) { parts.push(...piece.toUpperCase()); continue; }  // MMoE, CoT
+    if (!/[A-Z]{2}|\d/.test(piece)) { parts.push(piece); continue; }
+    const plural = piece.match(/^([A-Z]{2,})s$/);                                              // LLMs, GPUs
+    if (plural) { parts.push(...plural[1]); continue; }
+    for (const chunk of piece.match(/[A-Z]{2,}(?![a-z])|[A-Z][a-z]+|[a-z]+|\d+|[A-Z]/g) || []) {
+      if (/^[A-Z]{2,}$/.test(chunk)) parts.push(...chunk);
+      else parts.push(chunk);
+    }
+  }
+  return parts.length ? parts : [tok];
+}
+
+/* The units Azure is compared against for a token: letters of an abbreviation, else as usual. */
+function azureUnits(tok) {
+  return isTechnical(tok) ? spokenParts(tok).flatMap((p) => tokenUnits(p)) : tokenUnits(tok);
+}
+
+/* The sentence as Azure should expect to hear it: abbreviations spelled out. */
+function azureReference(text) {
+  return text.replace(/[A-Za-z0-9]+(?:['’\-][A-Za-z0-9]+)*/g, (tok) => (isTechnical(tok) ? spokenParts(tok).join(" ") : tok));
+}
+
 /* Longest common subsequence: map from matched index in `a` to its index in `b`. */
 function lcsMatch(a, b) {
   const n = a.length, m = b.length;
@@ -170,5 +200,5 @@ function reachedEnd(sentence, heardText) {
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { tokens, norm, tokenUnits, units, isTechnical, lcsMatch, matchSentence, nearCandidates, reachedEnd };
+  module.exports = { tokens, norm, tokenUnits, units, isTechnical, spokenParts, azureUnits, azureReference, lcsMatch, matchSentence, nearCandidates, reachedEnd };
 }
