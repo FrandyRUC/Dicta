@@ -481,6 +481,35 @@ def item_schedule(stat, today):
     return out
 
 
+def extra_round(items, stats, today, size=10):
+    """A round to practise more once today's work is done, picked for the user.
+
+    First sentences read once on an earlier day and not yet passed today: a pass
+    now makes them "said smoothly". Then sentences tried but never passed. Then
+    the rest of what has been learnt, lowest last score first. Within each,
+    sentences not yet tried today come first, so pressing it again moves on
+    through the list instead of repeating the same ones."""
+    today = _day(today)
+    iso = today.isoformat()
+    picked = []
+    for item in items:
+        s = stats.get(item["id"])
+        if not s:
+            continue                          # new sentences come through today's rounds
+        sched = item_schedule(s, today)
+        if sched["stage"] == 1 and iso not in s["good_days"]:
+            tier, kind = 0, "upgrade"
+        elif sched["stage"] == 0:
+            tier, kind = 1, "weak"
+        else:
+            tier, kind = 2, "polish"
+        picked.append(((tier, iso in s["days"], s["last"] if s["last"] is not None else 0), item, kind))
+    picked.sort(key=lambda p: p[0])
+    queue = [{"id": item["id"], "kind": kind} for _, item, kind in picked[:size]]
+    counts = {k: sum(1 for q in queue if q["kind"] == k) for k in ("upgrade", "weak", "polish")}
+    return {"queue": queue, "counts": counts}
+
+
 def new_order(items):
     """Order new sentences are introduced: top 25, then high priority, then the rest."""
     def rank(pair):
