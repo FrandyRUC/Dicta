@@ -502,7 +502,8 @@ def test_next_and_recall(client, monkeypatch):
     item = first_unit[0]["id"]
     ok = client.post("/api/recall-attempts", json={"item_id": item, "hint": 2, "try_no": 1, "hits": 1,
                                                     "total": 1, "matched": True, "heard": "x", "pron": 80})
-    assert ok.get_json() == {"ok": True, "passed": True}
+    body = ok.get_json()
+    assert body["passed"] is True and body["judge"] is None      # no OpenAI key: the page's phrase check decides
     hinted = client.post("/api/recall-attempts", json={"item_id": item, "hint": 3, "try_no": 1, "hits": 1,
                                                         "total": 1, "matched": True})
     assert hinted.get_json()["passed"] is False
@@ -510,3 +511,23 @@ def test_next_and_recall(client, monkeypatch):
     assert client.post("/api/recall-attempts", json={"item_id": "nope"}).status_code == 400
     units = {u["id"]: u for u in client.get("/api/next").get_json()["units"]}
     assert units["s1"]["recalled"] == 1
+
+
+def test_recall_judged_by_meaning(client, monkeypatch):
+    """With the judge, a different wording passes on meaning; its corrections come back and can be read out."""
+    import app as app_module
+    monkeypatch.setattr(app_module.Config, "OPENAI_API_KEY", "k")
+    calls = []
+    def fake(prompt, key, model, timeout=20):
+        calls.append(prompt)
+        return ('{"meaning": 90, "expression": 70, "corrected": "Let me clarify the requirements first.",'
+                ' "tips": ["clarify 后面直接跟宾语"], "phrase_note": ""}')
+    monkeypatch.setattr(app_module.judge, "call", fake)
+    monkeypatch.setattr(app_module.translator, "call", lambda text, key, model: "我先澄清一下需求。")
+    item = client.get("/api/items").get_json()["items"][0]
+    r = client.post("/api/recall-attempts", json={"item_id": item["id"], "hint": 1, "try_no": 1, "hits": 0,
+                                                   "total": 1, "matched": False, "heard": "let me clarify about requirement first"})
+    body = r.get_json()
+    assert body["passed"] is True and body["judge"]["meaning"] == 90
+    assert "SAID: let me clarify about requirement first" in calls[0] and "CHINESE: 我先澄清一下需求。" in calls[0]
+    assert client.get("/api/tts?text=Let me clarify the requirements first.").status_code != 403

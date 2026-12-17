@@ -22,6 +22,7 @@ from pronounce import PhoneCompare, Pronouncer
 from stt import STTError, Transcriber
 from translate import TranslationError, Translator
 from tts import Speaker, TTSError
+from judge import Judge, JudgeError
 import units as units_mod
 
 app = Flask(__name__)
@@ -31,10 +32,19 @@ translator = Translator(Config, store)
 pronouncer = Pronouncer(Config, store)
 phone_compare = PhoneCompare(pronouncer.dictionary)
 transcriber = Transcriber(Config)
+judge = Judge(Config)
 app.logger.setLevel(logging.INFO)
 speaker = Speaker(Config, app.logger)
 
 _content_cache = {"mtime": None, "sections": [], "items": [], "speakable": set(), "units": []}
+# the judge's corrected sentences: read out once on the next try (kept for this process only)
+_spoken_corrections = set()
+
+
+def can_speak(text):
+    """Only the content (and what the judge just wrote) is ever sent to the voice."""
+    sp = _content_cache["speakable"]
+    return text in sp or text.lower() in sp or text in _spoken_corrections
 
 
 def _interaction():
@@ -66,6 +76,7 @@ def load_content():
             speakable.add(i["expression"].strip())
             if i.get("interviewer"):
                 speakable.add(i["interviewer"])           # read before the sentence, in recall
+            speakable.update(c["text"] for c in i.get("cards", []))   # recall pieces
             speakable.update(w.lower() for w in tokens(i["example"]))
             speakable.update(w.lower() for w in tokens(i["expression"]))
         speakable.update(q["text"] for q in assess.QUESTIONS)      # the assessment's questions are read aloud
@@ -229,38 +240,71 @@ def api_today():
 def api_next():
     """What one press of "继续" holds (see docs/UNITS.md), each sentence with its
     place in its unit and the sentence before it."""
-    load_content()
+    _, items = load_content()
     units = _content_cache["units"]
     stats = store.item_stats(Config.PASS_SCORE)
-    plan = plan_next(units, stats, store.recall_stats(), store.today())
+    plan = plan_next(units, stats, recall_state(items), store.today())
     where = {i: (u, k) for u in units for k, i in enumerate(u["items"])}
+    by_id = {i["id"]: i for i in items}
     for q in plan["queue"]:
         u, k = where[q["id"]]
         q.update(unit=u["id"], unit_title=u["title"], pos=k + 1, of=len(u["items"]),
                  prev=u["items"][k - 1] if k and u["kind"] != "interaction" else None)
+        cards = by_id[q["id"]]["cards"]
+        if q["card"] is not None:
+            q.update(text=cards[q["card"]]["text"], phrases=cards[q["card"]]["phrases"], cards=len(cards))
     return jsonify(**plan, day=store.today().isoformat(), done=store.today() in store.done_days())
+
+
+def recall_state(items):
+    from db import Recall
+    return Recall(store.recall_stats(), {i["id"]: len(i["cards"]) for i in items})
 
 
 @app.route("/api/recall-attempts", methods=["POST"])
 @login_required
 def api_recall_attempt():
-    """One try at saying a sentence from memory."""
+    """One try at saying a piece of a sentence from memory. With OpenAI set up, the
+    judge decides on the meaning and writes the corrections; without it, the page's
+    own phrase check (`matched`) decides."""
     data = request.get_json(silent=True) or {}
     _, items = load_content()
-    if data.get("item_id") not in {i["id"] for i in items}:
+    item = {i["id"]: i for i in items}.get(data.get("item_id"))
+    if item is None:
         return jsonify(error="unknown item"), 400
     try:
         hint, try_no = int(data.get("hint", 1)), int(data.get("try_no", 1))
         hits, total = int(data.get("hits", 0)), int(data.get("total", 0))
-        if not (1 <= hint <= 3 and try_no in (1, 2) and 0 <= hits <= total <= 200):
+        card = int(data.get("card") or 0)
+        if not (1 <= hint <= 3 and try_no in (1, 2) and 0 <= hits <= total <= 200
+                and 0 <= card < len(item["cards"])):
             raise ValueError
         pron, fluency = _number(data.get("pron")), _number(data.get("fluency"))
     except (TypeError, ValueError):
         return jsonify(error="bad recall attempt"), 400
     heard = str(data["heard"])[:500] if data.get("heard") is not None else None
-    passed = store.add_recall(data["item_id"], hint, try_no, hits, total, bool(data.get("matched")),
-                              heard=heard, pron=pron, fluency=fluency)
-    return jsonify(ok=True, passed=passed)
+    piece = item["cards"][card]
+    matched, verdict, error = bool(data.get("matched")), None, None
+    if heard and judge.enabled:
+        started = time.monotonic()
+        try:
+            try:
+                chinese = translator.translate(piece["text"])
+            except TranslationError:
+                chinese = item["meaning"]
+            verdict = judge.judge(piece["text"], chinese, piece["phrases"], heard)
+            matched = verdict["passed_meaning"]
+            verdict["ms"] = round((time.monotonic() - started) * 1000)
+            _spoken_corrections.add(verdict["corrected"])
+        except JudgeError as exc:
+            app.logger.warning("recall judge failed: %s", exc)
+            error = str(exc)
+    passed = store.add_recall(item["id"], hint, try_no, hits, total, matched, heard=heard, pron=pron,
+                              fluency=fluency, card=card,
+                              meaning=verdict["meaning"] if verdict else None,
+                              expression=verdict["expression"] if verdict else None,
+                              corrected=verdict["corrected"] if verdict else None)
+    return jsonify(ok=True, passed=passed, matched=matched, judge=verdict, judge_error=error)
 
 
 def _number(value, low=0.0, high=100.0):
@@ -515,7 +559,7 @@ def api_tts():
     """mp3 of a sentence, an expression or a single word from the content."""
     text = (request.args.get("text") or "").strip()
     load_content()
-    if text not in _content_cache["speakable"] and text.lower() not in _content_cache["speakable"]:
+    if not can_speak(text):
         return jsonify(error="text is not in the expression bank"), 404
     if not speaker.provider:
         return jsonify(error="no speech provider configured"), 404
@@ -537,7 +581,7 @@ def api_tts_forget():
     """Drop a cached clip the page found broken (e.g. silent), so it is made again."""
     text = (request.args.get("text") or "").strip()
     load_content()
-    if text not in _content_cache["speakable"] and text.lower() not in _content_cache["speakable"]:
+    if not can_speak(text):
         return jsonify(error="text is not in the expression bank"), 404
     removed = speaker.forget(text) if speaker.provider else False
     if removed:
@@ -702,7 +746,7 @@ def api_selfcheck_tts():
     """Make a clip right now, without the cache, to see the speech service working."""
     text = ((request.get_json(silent=True) or {}).get("text") or "").strip()
     load_content()
-    if text not in _content_cache["speakable"] and text.lower() not in _content_cache["speakable"]:
+    if not can_speak(text):
         return jsonify(error="text is not in the expression bank"), 404
     started = time.monotonic()
     try:
@@ -754,18 +798,25 @@ def api_client_log():
 @app.route("/api/translation/<item_id>")
 @login_required
 def api_translation(item_id):
-    """Chinese translation of an item's example sentence."""
+    """Chinese translation of an item's example sentence, or with ?card=k of one of
+    its recall pieces (units.cards_of)."""
     _, items = load_content()
     item = next((i for i in items if i["id"] == item_id), None)
     if item is None:
         return jsonify(error="unknown item"), 404
-    cached = store.translation(item["example"])
+    text = item["example"]
+    if request.args.get("card") is not None:
+        try:
+            text = item["cards"][int(request.args["card"])]["text"]
+        except (ValueError, IndexError):
+            return jsonify(error="unknown card"), 404
+    cached = store.translation(text)
     if cached:
         return jsonify(zh=cached)
     if not translator.enabled:
         return jsonify(error="no translation provider configured"), 404
     try:
-        return jsonify(zh=translator.translate(item["example"]))
+        return jsonify(zh=translator.translate(text))
     except TranslationError as exc:
         app.logger.warning("translation failed: %s", exc)
         return jsonify(error=f"translation failed: {exc}"), 502

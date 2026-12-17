@@ -92,7 +92,11 @@ CREATE TABLE IF NOT EXISTS recall_attempts (
     passed INTEGER NOT NULL,     -- matched on the first try with at most keywords as a hint
     heard TEXT,
     pron REAL,                   -- Azure's unscripted pronunciation score, for reference only
-    fluency REAL
+    fluency REAL,
+    card INTEGER,                -- which piece of the sentence (units.cards_of); NULL: the whole sentence
+    meaning REAL,                -- the AI judge: how much of the meaning came across (0-100)
+    expression REAL,             -- and how natural and correct the English was (for reference)
+    corrected TEXT               -- the judge's corrected version of what was said
 );
 CREATE TABLE IF NOT EXISTS recordings (
     item_id TEXT NOT NULL,
@@ -173,6 +177,11 @@ class Store:
                 cols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
                 if "heard" not in cols:
                     conn.execute(f"ALTER TABLE {table} ADD COLUMN heard TEXT")
+            # added later: recall by card, and the AI judge's verdict
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(recall_attempts)")}
+            for col, kind in (("card", "INTEGER"), ("meaning", "REAL"), ("expression", "REAL"), ("corrected", "TEXT")):
+                if col not in cols:
+                    conn.execute(f"ALTER TABLE recall_attempts ADD COLUMN {col} {kind}")
 
     def _conn(self):
         conn = sqlite3.connect(self.path)
@@ -187,23 +196,26 @@ class Store:
 
     # ---------- recall (level 2) ----------
 
-    def add_recall(self, item_id, hint, try_no, hits, total, matched, heard=None, pron=None, fluency=None):
+    def add_recall(self, item_id, hint, try_no, hits, total, matched, heard=None, pron=None, fluency=None,
+                   card=0, meaning=None, expression=None, corrected=None):
         """One recall try; returns whether it passed (see recall_passed)."""
         now = self.now()
         passed = recall_passed(hint, try_no, matched)
         with self._conn() as conn:
             conn.execute(
                 "INSERT INTO recall_attempts (item_id, created_at, day, hint, try_no, hits, total,"
-                " matched, passed, heard, pron, fluency) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " matched, passed, heard, pron, fluency, card, meaning, expression, corrected)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (item_id, now.isoformat(timespec="seconds"), now.date().isoformat(), hint, try_no,
-                 hits, total, int(bool(matched)), int(passed), heard, pron, fluency),
+                 hits, total, int(bool(matched)), int(passed), heard, pron, fluency, card,
+                 meaning, expression, corrected),
             )
         return passed
 
     def recall_stats(self):
         with self._conn() as conn:
             rows = conn.execute(
-                "SELECT item_id, day, passed FROM recall_attempts ORDER BY id").fetchall()
+                "SELECT item_id, day, passed, card FROM recall_attempts ORDER BY id").fetchall()
         return recall_from_rows(rows)
 
     # ---------- attempts ----------
@@ -653,16 +665,23 @@ def build_session(items, stats, today, new_per_day=8, size=10, extra_new=0, max_
 
 
 # ---------- units and recall (see docs/UNITS.md) ----------
+#
+# A sentence is recalled in cards (units.cards_of): one per phrase for a long
+# sentence. A card is keyed (item_id, k). Tries saved before sentences were split
+# have no card number and stand for the whole sentence.
 
 def recall_passed(hint, try_no, matched):
-    """A pass: everything to learn was said, on the first try, with at most the keywords shown."""
+    """A pass: the meaning came across (or, without the AI judge, every phrase was said),
+    on the first try, without looking at the answer."""
     return bool(matched) and try_no == 1 and hint <= 2
 
 
 def recall_from_rows(rows):
+    """{(item_id, card): {"passed", "days", "last_day"}}; card None for old whole-sentence tries."""
     out = {}
     for r in rows:
-        s = out.setdefault(r["item_id"], {"passed": False, "days": set(), "last_day": None})
+        card = r["card"] if "card" in r.keys() else None
+        s = out.setdefault((r["item_id"], card), {"passed": False, "days": set(), "last_day": None})
         s["days"].add(r["day"])
         s["last_day"] = r["day"]
         if r["passed"]:
@@ -670,12 +689,37 @@ def recall_from_rows(rows):
     return out
 
 
+class Recall:
+    """Recall state by card, with the sentence-level view on top."""
+
+    def __init__(self, rows_or_map, ncards):
+        self.by = rows_or_map if isinstance(rows_or_map, dict) else recall_from_rows(rows_or_map)
+        self.ncards = ncards
+
+    def cards(self, item_id):
+        return [(item_id, k) for k in range(self.ncards.get(item_id, 1))]
+
+    def card_passed(self, key):
+        whole = self.by.get((key[0], None))
+        return bool((self.by.get(key) or {}).get("passed") or (whole and whole["passed"]))
+
+    def days(self, key):
+        return (self.by.get(key) or {}).get("days", set()) | (self.by.get((key[0], None)) or {}).get("days", set())
+
+    def last_day(self, key):
+        return max(filter(None, [(self.by.get(key) or {}).get("last_day"),
+                                 (self.by.get((key[0], None)) or {}).get("last_day")]), default=None)
+
+    def item_passed(self, item_id):
+        return all(self.card_passed(c) for c in self.cards(item_id))
+
+
 def unit_progress(unit, stats, recall):
     """Where a unit stands: level 1 while a sentence has never been read to the pass mark,
-    level 2 while one has not been recalled, then 3 (the next delivery's level)."""
+    level 2 while one has not been recalled (every card), then 3 (the next delivery's level)."""
     ids = unit["items"]
     unread = sum(1 for i in ids if item_stage(stats.get(i)) == 0)
-    passed = sum(1 for i in ids if recall.get(i, {}).get("passed"))
+    passed = sum(1 for i in ids if recall.item_passed(i))
     level = 1 if unread else 2 if passed < len(ids) else 3
     return {"id": unit["id"], "number": unit["number"], "title": unit["title"], "kind": unit["kind"],
             "level": level, "recalled": passed, "unread": unread, "total": len(ids)}
@@ -687,70 +731,64 @@ def _recall_ready(stat, today_iso):
 
 
 def plan_next(units, stats, recall, today, review_max=5, interaction_n=3, unit_n=8):
-    """What one press of "继续" holds, in order:
+    """What one press of "继续" holds, in order (counts are cards):
 
-    1. sentences tried from memory on an earlier day and not passed yet (待复习)
+    1. cards tried from memory on an earlier day and not passed yet (待复习)
     2. a few interaction expressions: those ready to recall, else new ones to read
-    3. the current unit: its next sentences not passed and not tried today, in order;
-       a sentence never read to the pass mark is read first (kind "new")
+    3. the current unit: its next cards not passed and not tried today, in order;
+       a sentence never read to the pass mark is read first (kind "new", whole sentence)
     """
     today = _day(today)
     iso = today.isoformat()
     queue, used = [], set()
 
-    def add(item_id, kind, part):
-        queue.append({"id": item_id, "kind": kind, "part": part})
-        used.add(item_id)
+    def add(key, kind, part):
+        queue.append({"id": key[0], "card": key[1], "kind": kind, "part": part})
+        used.add(key)
 
-    def open_(i):
-        r = recall.get(i)
-        return not (r and r["passed"])
-
-    tried_before = lambda i: recall.get(i) and any(d < iso for d in recall[i]["days"])
-    tried_today = lambda i: bool(recall.get(i)) and iso in recall[i]["days"]
+    def open_cards(i):
+        return [c for c in recall.cards(i) if c not in used and not recall.card_passed(c)
+                and iso not in recall.days(c)]
 
     # 1. review: oldest try first
-    review = [i for u in units for i in u["items"]
-              if open_(i) and tried_before(i) and not tried_today(i)]
-    review.sort(key=lambda i: recall[i]["last_day"])
-    for i in review[:review_max]:
-        add(i, "recall", "review")
+    review = [c for u in units for i in u["items"] for c in recall.cards(i)
+              if not recall.card_passed(c) and iso not in recall.days(c)
+              and any(d < iso for d in recall.days(c))]
+    review.sort(key=recall.last_day)
+    for c in review[:review_max]:
+        add(c, "recall", "review")
 
     # 2. interaction expressions
     inter = next((u for u in units if u["kind"] == "interaction"), None)
     if inter:
         n = 0
         for i in inter["items"]:
-            if n >= interaction_n:
-                break
-            if i not in used and open_(i) and not tried_today(i) and _recall_ready(stats.get(i), iso):
-                add(i, "recall", "interaction"); n += 1
+            if _recall_ready(stats.get(i), iso):
+                for c in open_cards(i):
+                    if n < interaction_n:
+                        add(c, "recall", "interaction"); n += 1
         for i in inter["items"]:
-            if n >= interaction_n:
-                break
             s = stats.get(i)
-            if i not in used and item_stage(s) == 0 and not (s and iso in s["days"]):
-                add(i, "new", "interaction"); n += 1
+            if n < interaction_n and item_stage(s) == 0 and not (s and iso in s["days"]):
+                add((i, None), "new", "interaction"); n += 1
 
-    # 3. the current unit: the first one with a sentence still to do today
+    # 3. the current unit: the first one with a card still to do today
     current = None
     for u in units:
         if u["kind"] == "interaction":
             continue
         todo = []
         for i in u["items"]:
-            if i in used or not open_(i) or tried_today(i):
-                continue
             s = stats.get(i)
             if item_stage(s) == 0:
-                if not (s and iso in s["days"]):
-                    todo.append((i, "new"))
+                if not (s and iso in s["days"]) and (i, None) not in used:
+                    todo.append(((i, None), "new"))
             elif _recall_ready(s, iso):
-                todo.append((i, "recall"))
+                todo.extend((c, "recall") for c in open_cards(i))
         if todo:
             current = u
-            for i, kind in todo[:unit_n]:
-                add(i, kind, "unit")
+            for c, kind in todo[:unit_n]:
+                add(c, kind, "unit")
             break
 
     counts = {p: sum(1 for q in queue if q["part"] == p) for p in ("review", "interaction", "unit")}

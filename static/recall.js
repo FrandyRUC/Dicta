@@ -107,17 +107,81 @@ function recallPassed(hint, tryNo, matched) {
   return !!matched && tryNo === 1 && hint <= 2;
 }
 
-/* The hint ladder in recall: 1 the Chinese only (always shown, it is the
-   question), 2 English keywords, 3 the first half of the sentence. */
+/* The hint ladder in recall: 1 nothing but the Chinese (the question),
+   3 the answer was looked at (H, or RECALL_PEEK_MS of silence). Rung 2 (English
+   keywords) is no longer shown; it stays valid for tries saved before. */
 const RECALL_MAX_HINT = 3;
+const RECALL_PEEK_MS = 10000;
 
-/* Hint rung from how long nothing was said: reading the Chinese takes a few
-   seconds, so keywords come at 8 s and the first half at 14 s. */
-function hintForSilence(ms) {
-  if (ms < 8000) return 1;
-  return ms < 14000 ? 2 : 3;
+/* Word-level changes from what was said to the corrected sentence:
+   [{op: "eq" | "del" | "ins", words: [...]}]. Words are compared without case
+   or punctuation; the words returned are as written. */
+function wordDiff(said, corrected) {
+  const a = String(said || "").split(/\s+/).filter(Boolean);
+  const b = String(corrected || "").split(/\s+/).filter(Boolean);
+  const key = (w) => w.toLowerCase().replace(/[^a-z0-9'’]/g, "").replace(/’/g, "'");
+  const ka = a.map(key), kb = b.map(key);
+  const n = a.length, m = b.length;
+  const L = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      L[i][j] = ka[i] === kb[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+    }
+  }
+  const ops = [];
+  const push = (op, w) => {
+    const last = ops[ops.length - 1];
+    if (last && last.op === op) last.words.push(w); else ops.push({ op, words: [w] });
+  };
+  let i = 0, j = 0;
+  while (i < n && j < m) {
+    if (ka[i] === kb[j]) { push("eq", b[j]); i++; j++; }
+    else if (L[i + 1][j] >= L[i][j + 1]) { push("del", a[i]); i++; }
+    else { push("ins", b[j]); j++; }
+  }
+  while (i < n) push("del", a[i++]);
+  while (j < m) push("ins", b[j++]);
+  return ops;
+}
+
+/* Cuts speech into pieces at short pauses, so each piece can be transcribed while
+   the rest is still being said. step(loud, now) → "cut" when a piece is ready. */
+function createSegmenter(opts = {}) {
+  const o = { pauseMs: 400, minSpeechMs: 300, minPieceMs: 1200, ...opts };
+  let start = null, last = null, speech = 0, quietSince = null;
+  return {
+    step(loud, now) {
+      if (start === null) { start = now; last = now; }
+      const dt = Math.min(100, now - last);
+      last = now;
+      if (loud) { speech += dt; quietSince = null; return null; }
+      if (quietSince === null) quietSince = now;
+      if (speech >= o.minSpeechMs && now - quietSince >= o.pauseMs && now - start >= o.minPieceMs) {
+        start = now; speech = 0; quietSince = null;
+        return "cut";
+      }
+      return null;
+    },
+    speechMs: () => speech,
+    options: o,
+  };
+}
+
+/* 16-bit mono PCM pieces → a WAV file's bytes. */
+function pcmToWav(pieces, rate = 16000) {
+  const samples = pieces.reduce((n, p) => n + p.length, 0);
+  const buf = new ArrayBuffer(44 + samples * 2);
+  const v = new DataView(buf);
+  const str = (off, s) => { for (let i = 0; i < s.length; i++) v.setUint8(off + i, s.charCodeAt(i)); };
+  str(0, "RIFF"); v.setUint32(4, 36 + samples * 2, true); str(8, "WAVE");
+  str(12, "fmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  str(36, "data"); v.setUint32(40, samples * 2, true);
+  let off = 44;
+  for (const p of pieces) for (let i = 0; i < p.length; i++, off += 2) v.setInt16(off, p[i], true);
+  return new Uint8Array(buf);
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { recallTokens, recallStem, phraseHit, recallVerdict, recallPassed, hintForSilence, RECALL_MAX_HINT };
+  module.exports = { recallTokens, recallStem, phraseHit, recallVerdict, recallPassed, RECALL_MAX_HINT, RECALL_PEEK_MS, wordDiff, createSegmenter, pcmToWav };
 }

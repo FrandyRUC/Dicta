@@ -38,7 +38,30 @@ assert.strictEqual(r.recallPassed(2, 1, true), true);
 assert.strictEqual(r.recallPassed(3, 1, true), false);
 assert.strictEqual(r.recallPassed(1, 2, true), false);
 assert.strictEqual(r.recallPassed(1, 1, false), false);
-assert.deepStrictEqual([0, 7999, 8000, 13999, 14000, 60000].map((ms) => r.hintForSilence(ms)), [1, 1, 2, 2, 3, 3]);
 assert.strictEqual(r.RECALL_MAX_HINT, 3);
+
+// what was said → the correction, word by word
+const d = r.wordDiff("are we design this from the scratch", "Are we designing this from scratch?");
+assert.deepStrictEqual(d, [
+  { op: "eq", words: ["Are", "we"] }, { op: "del", words: ["design"] }, { op: "ins", words: ["designing"] },
+  { op: "eq", words: ["this", "from"] }, { op: "del", words: ["the"] }, { op: "eq", words: ["scratch?"] },
+]);
+assert.deepStrictEqual(r.wordDiff("same words.", "Same words"), [{ op: "eq", words: ["Same", "words"] }]);
+assert.deepStrictEqual(r.wordDiff("", "Hello there."), [{ op: "ins", words: ["Hello", "there."] }]);
+
+// pieces cut at pauses: speech, a 400 ms pause, after at least 1.2 s
+const seg = r.createSegmenter();
+const cuts = [];
+for (let t = 0; t <= 4000; t += 20) {
+  const loud = (t >= 100 && t < 1300) || (t >= 2000 && t < 2600);
+  if (seg.step(loud, t) === "cut") cuts.push(t);
+}
+assert.deepStrictEqual(cuts, [1700, 3000]);
+
+// WAV bytes
+const wav = r.pcmToWav([new Int16Array([1, -1]), new Int16Array([5])], 16000);
+assert.strictEqual(wav.length, 44 + 6);
+assert.strictEqual(String.fromCharCode(...wav.slice(0, 4)), "RIFF");
+assert.strictEqual(new DataView(wav.buffer).getInt16(48, true), 5);
 
 console.log("recall ok");

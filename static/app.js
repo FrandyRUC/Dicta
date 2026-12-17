@@ -185,10 +185,11 @@ function togglePlay() {
   if (!item || state.recording) return;
   cancelAuto();
   if (item.isWord) { speak(item.word, "word"); return; }
-  if (recallHidden()) {     // the original stays hidden: replay the interviewer instead
-    if (item.interviewer) speak(item.interviewer, "sentence");
+  if (recallHidden()) {     // the answer stays hidden: replay the interviewer instead
+    if (item.interviewer && state.recall.k === 0) speak(item.interviewer, "sentence");
     return;
   }
+  if (recallActive()) { speak(state.recall.text, "sentence"); return; }
   const p = state.playing;
   if (p && p.kind === "sentence" && p.text === item.example) {
     if (state.audio) {
@@ -651,7 +652,7 @@ function renderUnitsHome(n) {
   btn.textContent = "继续";
   btn.dataset.action = "units";
   $("hero-hint").hidden = false;
-  $("hero-hint").textContent = "回车开始 · 回忆时屏幕上给中文意思，你用英文说出来；卡住了会给英文关键词，也可以按 H";
+  $("hero-hint").textContent = "回车开始 · 屏幕上给中文意思，你用英文说出来，换个说法也行；不会就按 H 看答案";
   const design = n.units.filter((x) => x.kind === "design");
   const inter = n.units.find((x) => x.kind === "interaction");
   const sum = (arr, k) => arr.reduce((a, x) => a + x[k], 0);
@@ -933,7 +934,10 @@ function renderCard() {
   const k = $("kind");
   k.textContent = q.part === "review" ? "待复习" : q.part === "interaction" && kind === "new" ? "互动表达" : KIND_LABEL[kind] || "";
   k.dataset.kind = kind;
-  state.recall = kind === "recall" ? { item, q, hint: 1, tryNo: 1, revealed: false, unheard: 0 } : null;
+  state.recall = kind === "recall" ? {
+    item, q, hint: 1, tryNo: 1, revealed: false, unheard: 0,
+    k: q.card || 0, cards: q.cards || 1, text: q.text || item.example, phrases: q.phrases || item.phrases || [],
+  } : null;
   $("card").classList.toggle("recall-mode", !!state.recall);
   $("recall").hidden = !state.recall;
   if (state.recall) renderRecall();
@@ -946,120 +950,154 @@ function renderCard() {
   $("note").innerHTML = item.note ? escapeHtml(item.note).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>") : "";
   renderSentence(item, null);
   renderStage(item);
-  setAutoState(state.auto ? "" : state.recall ? "手动模式：R 录音，凭记忆说出这句；H 提示" : "手动模式：空格听，R 录音，→ 下一句");
+  setAutoState(state.auto ? "" : state.recall ? "手动模式：R 录音，用英文说出上面的意思；H 看答案" : "手动模式：空格听，R 录音，→ 下一句");
   prefetch();
 }
 
-/* ---------- recall (level 2, docs/UNITS.md) ---------- */
+/* ---------- recall (level 2, docs/UNITS.md) ----------
+   A card is one piece of a sentence (units.cards_of). On screen: the Chinese of
+   the piece, nothing else. Stuck: H (or 10 s of silence) shows the answer, reads
+   it, hides it, and asks once more. Said: what was said is transcribed in pieces
+   while speaking, the AI judge scores the meaning and writes the corrections,
+   which are shown marked on the user's own words. */
 
 function recallActive() {
   const R = state.recall;
   return !!R && R.item === current();
 }
 
-/* The original is hidden: nothing may read it out. */
+/* The answer is hidden: nothing may read it out. */
 function recallHidden() {
   return recallActive() && !state.recall.revealed;
 }
 
+const cardZh = new Map();
+function loadCardZh(item, k) {
+  const key = `${item.id}#${k}`;
+  if (!cardZh.has(key)) {
+    cardZh.set(key, api(`/api/translation/${item.id}?card=${k}`).then((r) => r.zh).catch(() => null));
+  }
+  return cardZh.get(key);
+}
+
 function renderRecall() {
   const R = state.recall, item = R.item, q = R.q;
-  $("recall-where").textContent = q.unit === "interaction"
-    ? `互动表达 · 第 ${q.pos} 句 / 共 ${q.of} 句`
-    : `第 ${state.next && state.next.unit && q.unit === state.next.unit.id ? state.next.unit.number : q.unit.slice(1)} 单元 · 第 ${q.pos} 句 / 共 ${q.of} 句`;
-  const prev = q.prev ? state.byId.get(q.prev) : null;
-  if (item.cue) {
-    $("recall-prev").innerHTML = `<span class="label">情境</span><span class="cue">${escapeHtml(item.cue)}</span>`;
-  } else if (prev) {
-    // the sentence before, with its Chinese: where the conversation is
-    $("recall-prev").innerHTML = `<span class="label">上一句</span>${escapeHtml(prev.example)}<span class="prev-zh" id="prev-zh"></span>`;
-    loadZh(prev).then((zh) => { const el = $("prev-zh"); if (zh && el && state.recall === R) el.textContent = zh; });
-  } else {
-    $("recall-prev").innerHTML = `<span class="label">这一节的第一句</span>${escapeHtml(item.section_title.split(" — ")[1] || item.section_title)}`;
-  }
-  $("recall-asked").hidden = !item.interviewer;
+  const piece = R.cards > 1 ? ` · 第 ${R.k + 1} 段 / 共 ${R.cards} 段` : "";
+  $("recall-where").textContent = (q.unit === "interaction"
+    ? `互动表达 · 第 ${q.pos} 句 / 共 ${q.of} 句` : `第 ${q.unit.slice(1)} 单元 · 第 ${q.pos} 句 / 共 ${q.of} 句`) + piece;
+  $("recall-prev").hidden = true;
+  $("recall-hints").innerHTML = "";
+  // the interviewer's line comes before the sentence: with its first piece only
+  $("recall-asked").hidden = !(item.interviewer && R.k === 0);
   $("asked-text").hidden = true;
   $("asked-text").textContent = item.interviewer || "";
   $("recall-answer").hidden = true;
   $("btn-hint").hidden = false;
-  // what to say, in Chinese: the question this card asks (the hints are English)
-  $("recall-prompt-zh").textContent = item.meaning || "";
+  $("btn-hint").innerHTML = "看答案 <kbd>H</kbd>";
   $("recall-prompt-label").textContent = "要说的意思";
-  loadZh(item).then((zh) => { if (zh && state.recall === R) $("recall-prompt-zh").textContent = zh; });
+  $("recall-prompt-zh").textContent = R.cards > 1 ? "…" : item.meaning || "…";
+  loadCardZh(item, R.k).then((zh) => { if (state.recall === R) $("recall-prompt-zh").textContent = zh || item.meaning || ""; });
   $("combo").hidden = true;
-  renderHints();
   // the next card's Chinese, so it is there when it comes up
   const s = state.session, nq = s && s.queue[s.pos + 1];
   const nextItem = nq && state.byId.get(nq.id);
-  if (nq && nq.kind === "recall" && nextItem) loadZh(nextItem);
+  if (nq && nq.kind === "recall" && nextItem) loadCardZh(nextItem, nq.card || 0);
 }
 
-function renderHints() {
-  const R = state.recall, item = R.item, rows = [];
-  if (R.hint >= 2 && item.keywords.length) rows.push(["关键词", escapeHtml(item.keywords.join(" · "))]);
-  if (R.hint >= 3) rows.push(["前半句", escapeHtml(item.half)]);
-  $("recall-hints").innerHTML = rows.map(([k, v]) => `<div class="hint-row"><span>${k}</span>${v}</div>`).join("");
-  $("btn-hint").hidden = R.hint >= RECALL_MAX_HINT || R.revealed;
-}
-
-function showHint(level) {
-  const R = state.recall;
-  if (!recallActive() || R.revealed || level <= R.hint) return;
-  R.hint = Math.min(RECALL_MAX_HINT, level);
-  renderHints();
-}
-
-function bumpHint() {
-  if (recallActive()) showHint(state.recall.hint + 1);
-}
-
-function markPhrases(item, v) {
-  let html = escapeHtml(item.example);
-  if (item.mode !== "phrases") return html;
-  item.phrases.forEach((p, i) => {
+function markPhrases(text, phrases, hits) {
+  let html = escapeHtml(text);
+  (phrases || []).forEach((p, i) => {
     const e = escapeHtml(p).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    html = html.replace(new RegExp(e, "i"), (m) => `<mark class="${v && v.phraseHits[i] ? "hit" : "miss"}">${m}</mark>`);
+    const cls = hits ? (hits[i] ? "hit" : "miss") : "key";
+    html = html.replace(new RegExp(e, "i"), (m) => `<mark class="${cls}">${m}</mark>`);
   });
   return html;
 }
 
-/* After a try: the original, which phrases were said, its Chinese. */
-function revealRecall(v, r, passed) {
-  const R = state.recall, item = R.item;
+/* What was said, with the changes that make it right marked on it. */
+function diffHtml(said, corrected) {
+  return wordDiff(said, corrected).map((o) => {
+    const t = escapeHtml(o.words.join(" "));
+    if (o.op === "del") return `<del>${t}</del>`;
+    if (o.op === "ins") return `<ins>${t}</ins>`;
+    return t;
+  }).join(" ");
+}
+
+function hasChanges(said, corrected) {
+  return wordDiff(said, corrected).some((o) => o.op !== "eq");
+}
+
+function setAnswer(html) {
+  const R = state.recall;
   R.revealed = true;
   $("btn-hint").hidden = true;
   $("asked-text").hidden = false;
   $("recall-answer").hidden = false;
+  $("recall-sentence").innerHTML = html;
+  $("recall-phrases").innerHTML = "";
+  $("recall-zh").textContent = "";
+  $("recall-ref").textContent = "";
+}
+
+/* Stuck: show the answer and read it, then hide it and say it again (practice, not a pass). */
+async function peekAnswer() {
+  const R = state.recall;
+  if (!recallActive() || R.revealed || R.finished || R.tryNo === 2) return;
+  R.hint = 3;
+  R.tryNo = 2;
+  R.sayText = R.text;
+  if (state.recording) discardRecording();
+  setAnswer(`<div class="recall-verdict again">看一眼答案，听一遍，然后藏起来自己说</div>` + markPhrases(R.text, R.phrases));
+  R.secondPending = true;
+  await secondTry();
+}
+
+/* The answer after a try: the verdict, what was said with its corrections, why. */
+function renderFeedback(R, said, res, local, timing) {
+  const J = res && res.judge;
+  const passed = res && res.passed;
   const verdict = passed ? ["pass", "过关 ✓"]
-    : R.tryNo === 2 ? ["again", v.matched ? "这次说出来了，明天再来一遍巩固" : "先往下走，明天再来"]
-    : v.matched ? ["again", "说出来了，不过用了提示，这次算练过"]
-    : ["again", "还差一点，先听原句"];
-  $("recall-sentence").innerHTML = `<div class="recall-verdict ${verdict[0]}">${verdict[1]}</div>` + markPhrases(item, v);
-  $("recall-phrases").innerHTML = item.mode === "phrases"
-    ? "这句要学的：" + item.phrases.map((p, i) => `<span class="ph">${v.phraseHits[i] ? "✓" : "✗"} ${escapeHtml(p)}</span>`).join("")
-    : `这句按整句判断：说到了 ${v.hits} / ${v.total} 个关键词`;
-  // the sentence's Chinese was the prompt; here the meaning of what there is to learn
-  $("recall-zh").textContent = item.meaning && item.mode === "phrases" ? `要学的意思：${item.meaning}` : "";
+    : R.tryNo === 2 ? ["again", "这次算练过，明天再来"]
+    : ["again", "意思还没说全，看一下怎么说"];
+  const parts = [`<div class="recall-verdict ${verdict[0]}">${verdict[1]}${J ? `<span class="scores">意思 ${J.meaning} · 表达 ${J.expression ?? "—"}</span>` : ""}</div>`];
+  if (J) {
+    const changed = hasChanges(said, J.corrected);
+    parts.push(`<div class="fb-row"><span class="fb-label">你说的</span><span class="fb-said">${changed ? diffHtml(said, J.corrected) : escapeHtml(said) + " ✓"}</span></div>`);
+    if (changed) parts.push(`<div class="fb-row"><span class="fb-label">改好的</span><span class="fb-better">${escapeHtml(J.corrected)}</span></div>`);
+    const tips = [...J.tips, J.phrase_note].filter(Boolean);
+    if (tips.length) parts.push(`<ul class="fb-tips">${tips.map((t) => `<li>${escapeHtml(t)}</li>`).join("")}</ul>`);
+  } else {
+    parts.push(`<div class="fb-row"><span class="fb-label">你说的</span><span class="fb-said">${escapeHtml(said)}</span></div>`);
+  }
+  parts.push(`<div class="fb-row"><span class="fb-label">原句</span><span class="fb-orig">${markPhrases(R.text, R.phrases, J ? null : local.phraseHits)}</span></div>`);
+  setAnswer(parts.join(""));
   const ref = [];
-  if (r.pron !== null && r.pron !== undefined) ref.push(`发音参考 ${r.pron}`);
-  if (r.fluency !== null && r.fluency !== undefined) ref.push(`流利度 ${r.fluency}`);
-  if (state.showHeard) ref.push(`识别到：${r.text || "（空）"}`);
+  if (res && res.judge_error) ref.push("AI 没判断出来，这次按短语比对");
+  if (timing.pron !== null && timing.pron !== undefined) ref.push(`发音参考 ${timing.pron}`);
+  if (timing.fluency !== null && timing.fluency !== undefined) ref.push(`流利度 ${timing.fluency}`);
+  if (timing.totalMs) ref.push(`说完 ${(timing.totalMs / 1000).toFixed(1)} 秒出结果`);
   $("recall-ref").textContent = ref.join(" · ");
+  return { passed, J, changed: J ? hasChanges(said, J.corrected) : false };
 }
 
-/* Hide the original again for the second try (after hearing it). */
-function hideAnswer() {
-  $("recall-answer").hidden = true;
-  $("asked-text").hidden = true;
+/* Throw away a recording without scoring it (the answer was looked at). */
+function discardRecording() {
+  const rec = state.recording;
+  if (!rec) return;
+  rec.discard = true;
+  stopRecording();
 }
 
-/* What was said: OpenAI's transcript, else Azure's, else the browser's.
-   Azure's unscripted scores come along, for reference only. */
+/* What was said: the pieces transcribed while speaking (OpenAI), else the whole
+   recording, else Azure's text, else the browser's. Azure's unscripted scores
+   come along, for reference only. */
 async function scoreRecall(rec) {
   const azP = rec.azure ? finishAzureStream(rec.azure) : Promise.resolve(null);
   let text = null, engine = "browser";
-  if (rec.sttPromise) {
-    text = await Promise.race([rec.sttPromise, sleep(10000).then(() => null)]);
+  const p = rec.textPromise || rec.sttPromise;
+  if (p) {
+    text = await Promise.race([p, sleep(12000).then(() => null)]);
     if (text !== null) engine = "openai";
   }
   const az = await azP;
@@ -1072,7 +1110,7 @@ async function scoreRecall(rec) {
   return { text: (text || "").trim(), engine, pron: az ? az.pron : null, fluency: az ? az.fluency : null };
 }
 
-async function afterRecall(rec, r) {
+async function afterRecall(rec, r, stoppedAt) {
   const R = state.recall;
   const item = rec.item;
   const s = state.session;
@@ -1085,54 +1123,70 @@ async function afterRecall(rec, r) {
     if (again && state.auto && rec.gen === state.autoGen) autoLater(() => startRecording(), 1200);
     return;
   }
-  const v = recallVerdict(item, r.text);
-  const passed = recallPassed(R.hint, R.tryNo, v.matched);
-  api("/api/recall-attempts", {
-    method: "POST",
-    body: JSON.stringify({
-      item_id: item.id, hint: R.hint, try_no: R.tryNo, hits: v.hits, total: v.total,
-      matched: v.matched, heard: r.text, pron: r.pron, fluency: r.fluency,
-    }),
-  }).catch((e) => toast("没保存上：" + e.message, 4000));
-  if (s) {
-    s.done.add(item.id);
-    if (passed) s.passed.add(item.id);
+  const textMs = Math.round(performance.now() - stoppedAt);
+  // what was said shows at once; the judge's verdict follows
+  setAnswer(`<div class="recall-verdict">正在判断…</div><div class="fb-row"><span class="fb-label">你说的</span><span class="fb-said">${escapeHtml(r.text)}</span></div>`);
+  setAutoState("正在判断…", "busy");
+  const local = recallVerdict({ mode: R.phrases.length ? "phrases" : "sentence", phrases: R.phrases, example: R.text }, r.text);
+  let res = null;
+  try {
+    res = await api("/api/recall-attempts", {
+      method: "POST",
+      body: JSON.stringify({
+        item_id: item.id, card: R.k, hint: R.hint, try_no: R.tryNo, hits: local.hits, total: local.total,
+        matched: local.matched, heard: r.text, pron: r.pron, fluency: r.fluency,
+      }),
+    });
+  } catch (e) {
+    toast("没保存上：" + e.message, 4000);
+    res = { passed: recallPassed(R.hint, R.tryNo, local.matched), judge: null };
   }
-  revealRecall(v, r, passed);
+  if (state.recall !== R) return;
+  const totalMs = Math.round(performance.now() - stoppedAt);
+  reportClient("score_timing", R.text, `回忆：停止后 ${(textMs / 1000).toFixed(2)} 秒出文字，${(totalMs / 1000).toFixed(2)} 秒出结果` +
+    `${res.judge ? `（判断 ${(res.judge.ms / 1000).toFixed(2)} 秒）` : ""}，转写 ${rec.pieces || 0} 段边说边传`);
+  const fb = renderFeedback(R, r.text, res, local, { pron: r.pron, fluency: r.fluency, totalMs });
+  if (s) {
+    s.done.add(item.id + "#" + R.k);
+    if (fb.passed) s.passed.add(item.id + "#" + R.k);
+  }
+  if (fb.passed) { fx.pass(); celebrate("过关 ✓"); }
   const manual = !state.auto || rec.gen !== state.autoGen;
-  if (R.tryNo === 1 && !passed && !v.matched) {
+  if (!fb.passed && R.tryNo === 1) {
+    // say it again, from the corrected version (heard once, then hidden)
     R.tryNo = 2;
     R.secondPending = true;
-    if (manual) { setAutoState("看一下原句，按回车听一遍，然后藏起来再说一遍", "again"); return; }
-    setAutoState("先听一遍原句，然后藏起来再说一遍", "again");
-    autoLater(secondTry, 2200);
+    R.sayText = fb.J ? fb.J.corrected : R.text;
+    setAutoState("看完按回车：听一遍改好的说法，然后藏起来再说一遍", "again");
+    state.idleReason = "read";
     return;
   }
   R.finished = true;
-  state.lastPassed = true;      // Enter goes on to the next sentence
-  if (passed) { fx.pass(); celebrate("过关 ✓"); }
-  const msg = passed ? "过关 ✓ 马上下一句"
-    : R.tryNo === 2 ? (v.matched ? "这次说出来了，明天再来一遍巩固" : "先往下走，明天再来")
-    : "说出来了，不过用了提示，明天再来";
-  if (manual) { setAutoState(msg.replace("马上下一句", "按 → 下一句"), passed ? "pass" : "again"); return; }
-  setAutoState(msg, passed ? "pass" : "again");
-  autoLater(() => go(1), passed ? 1800 : 3000);
+  state.lastPassed = true;
+  // something to read: wait for Enter; nothing to fix: straight on
+  if (manual || fb.changed || !fb.passed) {
+    setAutoState(fb.passed ? "过关 ✓ 看一下改法，按回车下一句" : "按回车下一句", fb.passed ? "pass" : "again");
+    return;
+  }
+  setAutoState("过关 ✓ 马上下一句", "pass");
+  autoLater(() => go(1), 1600);
 }
 
-/* Hear the original once, then say it again with it hidden. */
+/* Hear the answer (or the corrected version) once, then say it again with it hidden. */
 async function secondTry() {
   const R = state.recall;
   if (!recallActive() || !R.secondPending || state.recording) return;
   cancelAuto();
   const gen = state.autoGen;
   R.secondPending = false;
-  setAutoState("🔊 原句", "listen");
-  const how = await speak(R.item.example, "sentence");
+  setAutoState("🔊 听一遍", "listen");
+  const how = await speak(R.sayText || R.text, "sentence");
   if (gen !== state.autoGen || state.recall !== R) return;
-  if (how === "failed") { setAutoState("原句没播出来。看一眼原句，准备好了按 R 再说一遍", "idle"); return; }
-  hideAnswer();
+  if (how === "failed") { setAutoState("没播出来。看一眼，准备好了按 R 再说一遍", "idle"); return; }
+  $("recall-answer").hidden = true;
+  $("asked-text").hidden = true;
   R.revealed = false;
-  setAutoState("原句藏起来了，凭记忆再说一遍", "busy");
+  setAutoState("藏起来了，自己再说一遍", "busy");
   await sleep(500);
   if (gen !== state.autoGen || state.recall !== R) return;
   await startRecording();
@@ -1304,7 +1358,7 @@ async function autoRun() {
     if (R.finished) return;
     if (R.secondPending) { secondTry(); return; }
     // the interviewer's line first, as a question to answer (sound only)
-    if (item.interviewer && !R.askedPlayed) {
+    if (item.interviewer && R.k === 0 && !R.askedPlayed) {
       setAutoState("🔊 面试官", "listen");
       const said = await speak(item.interviewer, "sentence");
       if (gen !== state.autoGen || !state.auto) return;
@@ -1357,7 +1411,7 @@ function resume() {
     const R = state.recall;
     if (R.finished) go(1);
     else if (R.secondPending) secondTry();
-    else autoRun();
+    else if (!R.revealed) autoRun();
     return;
   }
   const r = $("result");
@@ -1396,6 +1450,14 @@ async function startRecording() {
     return;
   }
   const rec = { stream, chunks: [], heard: [], recognition: null, item, gen, noSpeech: false, active: true, recall: recallActive() };
+  // recall with OpenAI: transcribe in pieces while speaking, so the text is ready soon after the end
+  if (rec.recall && state.stt === "openai") {
+    rec.chunked = true;
+    rec.pcm = [];
+    rec.pieceTexts = [];
+    rec.pieces = 0;
+    rec.segmenter = createSegmenter();
+  }
   setAutoState("准备中…听到「嘀」再开口", "busy");
 
   if (state.engine === "browser") {
@@ -1464,7 +1526,7 @@ async function startRecording() {
   state.recording = rec;
   state.starting = false;
   setRecordButton(true);
-  setAutoState(state.holdToTalk ? HOLD_PROMPT : rec.recall ? "🎙 用英文说出上面的意思，卡住了会给提示" : state.auto ? recPrompt() : "🎙 录音中，按 R 结束", "rec");
+  setAutoState(state.holdToTalk ? HOLD_PROMPT : rec.recall ? "🎙 用英文说出上面的意思，不会就按 H 看答案" : state.auto ? recPrompt() : "🎙 录音中，按 R 结束", "rec");
   watchLevel(rec);
   if (hold.releasedEarly) { hold.releasedEarly = false; stopRecording(); }
 }
@@ -1480,12 +1542,19 @@ function watchLevel(rec) {
   an.fftSize = 1024;
   const source = ctx.createMediaStreamSource(rec.stream);
   source.connect(an);
-  if (rec.azure) {
-    // raw samples for Azure; the processor only runs when connected through to the output, so a silent gain closes the loop
+  if (rec.azure || rec.chunked) {
+    // raw samples for Azure and for transcribing in pieces; the processor only runs when
+    // connected through to the output, so a silent gain closes the loop
     const proc = ctx.createScriptProcessor(2048, 1, 1);
     const mute = ctx.createGain();
     mute.gain.value = 0;
-    proc.onaudioprocess = (e) => { if (state.recording === rec) rec.azure.write(e.inputBuffer.getChannelData(0), ctx.sampleRate); };
+    const toPcm = rec.chunked ? makeResampler(ctx.sampleRate) : null;
+    proc.onaudioprocess = (e) => {
+      if (state.recording !== rec) return;
+      const f32 = e.inputBuffer.getChannelData(0);
+      if (rec.azure) rec.azure.write(f32, ctx.sampleRate);
+      if (toPcm) { const pcm = toPcm(f32); if (pcm.length) rec.pcm.push(pcm); }
+    };
     source.connect(proc);
     proc.connect(mute);
     mute.connect(ctx.destination);
@@ -1508,7 +1577,8 @@ function watchLevel(rec) {
     const now = performance.now();
     const r = vad.step(rms, now);
     if (r.spoke) rec.vadSpoke = true;
-    if (rec.recall && !r.spoke) showHint(hintForSilence(r.elapsed));     // 8 s keywords, 14 s half
+    if (rec.recall && !r.spoke && r.elapsed > RECALL_PEEK_MS && state.recall && state.recall.tryNo === 1) { peekAnswer(); return; }
+    if (rec.segmenter && rec.segmenter.step(!!r.loud, now) === "cut") sendPiece(rec);
     if (r.loud) { if (!rec.firstVoice) rec.firstVoice = now; rec.lastVoice = now; }
     $("level-bar").style.width = `${Math.min(100, rms * 600)}%`;
     $("level").classList.toggle("voice", !!r.loud);
@@ -1518,7 +1588,7 @@ function watchLevel(rec) {
       // tell the user a pause is being timed, so carrying on keeps it going
       const msg = r.stopsIn !== null
         ? `停顿中… ${(r.stopsIn / 1000).toFixed(1)} 秒后结束，接着说就不会停`
-        : rec.recall ? "🎙 用英文说出上面的意思，卡住了会给提示" : recPrompt();
+        : rec.recall ? "🎙 用英文说出上面的意思，不会就按 H 看答案" : recPrompt();
       if (msg !== shown) { setAutoState(msg, "rec"); shown = msg; }
     }
     requestAnimationFrame(tick);
@@ -1545,7 +1615,15 @@ async function stopRecording() {
   setMine(blob);
   // send the recording off for the text that is scored, while the browser's
   // own recogniser finishes in parallel as a fallback
-  if (state.stt === "openai" && (state.engine === "browser" || rec.recall) && !rec.noSpeech && blob.size) {
+  if (rec.discard) {          // the answer was looked at: nothing to score
+    if (rec.recognition) rec.recognition.abort?.();
+    if (rec.azure) rec.azure.cancel();
+    return;
+  }
+  if (rec.chunked && !rec.noSpeech) {
+    if (rec.segmenter.speechMs() > 150 || !rec.pieces) sendPiece(rec);   // the last piece
+    rec.textPromise = joinPieceTexts(rec, blob);
+  } else if (state.stt === "openai" && (state.engine === "browser" || rec.recall) && !rec.noSpeech && blob.size) {
     rec.sttPromise = transcribe(blob, rec.item.example);   // only its technical terms are passed on
   }
 
@@ -1558,7 +1636,7 @@ async function stopRecording() {
   }
   if (rec.recall) {
     setAutoState("正在听你说了什么…", "busy");
-    try { await afterRecall(rec, await scoreRecall(rec)); } catch (e) {
+    try { await afterRecall(rec, await scoreRecall(rec), stoppedAt); } catch (e) {
       console.error(e);
       setAutoState("没判断出来，按回车再试", "idle");
     }
@@ -2083,6 +2161,22 @@ function makeResampler(inRate, outRate = 16000) {
     carry = input.slice(Math.floor(n * ratio));
     return out;
   };
+}
+
+/* Transcribing in pieces (recall): what was recorded since the last cut goes off now. */
+function sendPiece(rec) {
+  const pcm = rec.pcm.splice(0);
+  if (!pcm.length) return;
+  const wav = new Blob([pcmToWav(pcm, 16000)], { type: "audio/wav" });
+  rec.pieces++;
+  rec.pieceTexts.push(transcribe(wav, state.recall ? state.recall.text : rec.item.example));
+}
+
+/* The pieces' texts in order; the whole recording when a piece failed. */
+async function joinPieceTexts(rec, blob) {
+  const texts = await Promise.all(rec.pieceTexts);
+  if (texts.every((t) => t !== null)) return texts.map((t) => t.trim()).filter(Boolean).join(" ");
+  return blob.size ? transcribe(blob, rec.item.example) : null;
 }
 
 /* Azure assessment that listens while the recording runs. Opened before the
@@ -2777,7 +2871,7 @@ function wire() {
   $("set-size").addEventListener("change", (e) => changePlan("roundSize", e.target.value));
 
   $("btn-auto").addEventListener("click", () => setAuto(!state.auto));
-  $("btn-hint").addEventListener("click", bumpHint);
+  $("btn-hint").addEventListener("click", peekAnswer);
   $("btn-asked").addEventListener("click", () => { const it = current(); if (it && it.interviewer) { cancelAuto(); speak(it.interviewer, "sentence"); } });
   $("btn-exit").addEventListener("click", leavePractice);
   $("btn-zh").addEventListener("click", toggleZh);
@@ -2844,7 +2938,7 @@ function wire() {
     if (k === " ") { e.preventDefault(); togglePlay(); }
     else if (k === "enter") { e.preventDefault(); resume(); }
     else if (k === "escape") { cancelAuto(); stopSpeech(); setAutoState("已停下，按回车继续", "idle"); }
-    else if (k === "h") bumpHint();
+    else if (k === "h") peekAnswer();
     else if (k === "e") { if (!recallHidden()) $("btn-expression").click(); }
     else if (k === "r") { if (!e.repeat) pressRecord(); }
     else if (k === "p") playMine();

@@ -87,6 +87,63 @@ def half_sentence(example):
     return " ".join(words[:n]) + (" …" if n < len(words) else "")
 
 
+SPLIT_OVER = 12          # words: a longer sentence is practised in pieces, one per phrase
+_CLAUSE = re.compile(r"(?<=[,.?!;:])\s+|\s+[—–]\s+")
+_LEADING = {"so", "or", "then", "and", "also"}
+_QUESTION = {"are", "is", "what", "how", "should", "do", "does", "did", "can", "could", "would",
+             "will", "which", "why", "where", "who", "when", "shall", "have", "has"}
+
+
+def _clauses(text):
+    """[(start, end)] of the clauses of a sentence, split after , . ? ! ; : and around dashes."""
+    spans, pos = [], 0
+    for m in _CLAUSE.finditer(text):
+        spans.append((pos, m.start()))
+        pos = m.end()
+    spans.append((pos, len(text)))
+    return [(a, b) for a, b in spans if b > a]
+
+
+def _tidy(piece, phrases):
+    """A clause as a sentence of its own: no leading "so"/"or", a capital, a full stop."""
+    words = piece.split()
+    while len(words) > 1 and words[0].lower().strip(",") in _LEADING and not any(
+            p.lower().startswith(words[0].lower()) for p in phrases):
+        words = words[1:]
+    out = " ".join(words).rstrip(",;:— –")
+    if out and out[-1] not in ".?!":
+        out += "?" if words and words[0].lower() in _QUESTION else "."
+    return out[:1].upper() + out[1:]
+
+
+def cards_of(item, phrases=None):
+    """The pieces a sentence is recalled in: one per phrase (the clause it sits in),
+    phrases in the same clause sharing a card. A sentence of SPLIT_OVER words or
+    fewer, or one checked as a whole, is one card."""
+    example = item["example"]
+    phrases = phrases_of(item) if phrases is None else phrases
+    # the interaction expressions are made to be said whole
+    if not phrases or len(example.split()) <= SPLIT_OVER or item.get("section") == INTERACTION_SECTION:
+        return [{"text": example, "phrases": phrases}]
+    spans = _clauses(example)
+    low = example.lower()
+    cards = []
+    for ph in phrases:
+        i = low.find(ph.lower())
+        j = i + len(ph)
+        a = max(k for k, (s0, _) in enumerate(spans) if s0 <= i)
+        b = min(k for k, (_, e0) in enumerate(spans) if e0 >= j)
+        rng = (spans[a][0], spans[b][1])
+        if cards and cards[-1]["range"][1] > rng[0]:          # overlaps the previous card: same card
+            prev = cards[-1]
+            prev["range"] = (prev["range"][0], max(prev["range"][1], rng[1]))
+            prev["phrases"].append(ph)
+        else:
+            cards.append({"range": rng, "phrases": [ph]})
+    return [{"text": _tidy(example[c["range"][0]:c["range"][1]], c["phrases"]), "phrases": c["phrases"]}
+            for c in cards]
+
+
 def recall_view(item):
     phrases = phrases_of(item)
     return {
@@ -94,6 +151,7 @@ def recall_view(item):
         "mode": "phrases" if phrases else "sentence",
         "keywords": keywords(item, phrases),
         "half": half_sentence(item["example"]),
+        "cards": cards_of(item, phrases),
     }
 
 
