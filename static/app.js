@@ -1398,8 +1398,13 @@ async function autoRun() {
       if (gen !== state.autoGen || !state.auto) return;
       R.askedPlayed = said !== "failed";
     }
-    await sleep(200);
-    if (gen !== state.autoGen || !state.auto) return;
+    // time to read the Chinese before the recording starts: 3, 2, 1 (Enter: start now)
+    await Promise.race([loadCardZh(item, R.k), sleep(4000)]);
+    const live = () => gen === state.autoGen && state.auto && state.recall === R && !state.recording;
+    if (!live()) return;
+    const ok = await countdown(RECALL_READ_S, $("recall-count"), live,
+      (n) => setAutoState(`看一下意思，${n} 秒后开始录音（回车马上开始）`, "listen"));
+    if (!ok) return;
     await startRecording();
     return;
   }
@@ -1415,6 +1420,31 @@ async function autoRun() {
   await sleep(250);
   if (gen !== state.autoGen || !state.auto) return;
   await startRecording();
+}
+
+/* Time to read a prompt before recording: the number counts down from `seconds`
+   in `el`; `onTick(n)` each second. Enter skips the rest (state.countdown.skip).
+   False when `live()` stops holding (the user moved on), true when it is time. */
+const RECALL_READ_S = 3;
+async function countdown(seconds, el, live, onTick) {
+  const c = { skip: false };
+  state.countdown = c;
+  el.hidden = false;
+  try {
+    for (let n = seconds; n > 0 && !c.skip; n--) {
+      el.textContent = String(n);
+      if (onTick) onTick(n);
+      const until = performance.now() + 1000;
+      while (performance.now() < until && !c.skip) {
+        await sleep(50);
+        if (!live()) return false;
+      }
+    }
+    return live();
+  } finally {
+    // a newer countdown may have taken over the element: leave it alone then
+    if (state.countdown === c) { state.countdown = null; el.hidden = true; }
+  }
 }
 
 function autoLater(fn, ms) {
@@ -1440,6 +1470,7 @@ function renderAutoButton() {
 
 /* Enter: carry on from wherever the loop stopped */
 function resume() {
+  if (state.countdown) { state.countdown.skip = true; return; }
   if (state.recording) return;
   if (recallActive()) {
     const R = state.recall;

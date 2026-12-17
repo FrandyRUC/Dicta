@@ -19,6 +19,8 @@
 const TALK = {
   minSpeechS: 20,       // the server's pass mark: spoken at least this long
   peekMs: 10000,        // no word by then: show the key points
+  readS: 5,             // a countdown to look at the slide before recording
+  pointsReadS: 5,       // and at the key points after H
   vad: {
     // "early" in the VAD counts from the start of the recording: about 22 s in,
     // a few seconds after the 20 s mark for someone who starts after a breath
@@ -75,7 +77,7 @@ function showTalkCard() {
   talkStatus("看一下这页，马上开始录音");
   const img = $("talk-slide");
   const gen = talk.gen;
-  const go = () => setTimeout(() => { if (talk.gen === gen && talk.phase === "look") startTalkRecording(); }, 1200);
+  const go = () => talkCountdown(TALK.readS, gen, "看一下这页");
   img.onload = go;
   img.onerror = () => { talkStatus("这页幻灯片的图片没加载出来，看着标题讲也行", "idle"); go(); };
   img.src = `/api/cards/${encodeURIComponent(c.id)}/slide`;
@@ -199,18 +201,26 @@ function closeTalkRec(rec) {
   $("talk-meter").hidden = true;
 }
 
+/* Look first, then record: a countdown (Enter starts at once). */
+async function talkCountdown(seconds, gen, what) {
+  const live = () => talk.gen === gen && talk.phase === "look" && state.view === "talk" && !talk.rec;
+  if (!live()) return;
+  const ok = await countdown(seconds, $("talk-count"), live,
+    (n) => talkStatus(`${what}，${n} 秒后开始录音（回车马上开始）`, "listen"));
+  if (ok) startTalkRecording();
+}
+
 /* Stuck: show the key points; the recording so far is dropped and a new one
    starts. What follows counts as practice, not a pass. */
 function peekTalk() {
   if (state.view !== "talk" || talk.hint || talk.tryNo === 2 || !["look", "rec"].includes(talk.phase)) return;
   talk.hint = 1;
+  talk.gen++;                       // a countdown under way stops; a new one starts below
   if (talk.rec) closeTalkRec(talk.rec);
   showTalkPoints();
   $("btn-talk-hint").hidden = true;
   talk.phase = "look";
-  talkStatus("看一下要点，马上再开始录音，这一遍算练过", "again");
-  const gen = talk.gen;
-  setTimeout(() => { if (talk.gen === gen && talk.phase === "look") startTalkRecording(); }, 2500);
+  talkCountdown(TALK.pointsReadS, talk.gen, "看一下要点，这一遍算练过");
 }
 
 async function stopTalkRecording() {
@@ -342,7 +352,12 @@ function afterTalk(res, stats, timing) {
 /* Enter, or the big button: start, finish, say it again, or move on. */
 function talkMain() {
   if (state.view !== "talk") return;
-  if (talk.phase === "look") { talk.gen++; startTalkRecording(); return; }
+  if (talk.phase === "look") {
+    if (state.countdown) { state.countdown.skip = true; return; }
+    talk.gen++;
+    startTalkRecording();
+    return;
+  }
   if (talk.phase === "rec") { stopTalkRecording(); return; }
   if (talk.phase === "again") {
     talk.tryNo = 2;
