@@ -975,3 +975,100 @@ def talk_progress(cards, stats):
     ids = {c["id"] for c in cards}
     return {"passed": sum(1 for i in ids if (stats.get(i) or {}).get("passed")),
             "tried": sum(1 for i in ids if i in stats), "total": len(ids)}
+
+
+# ---------- level 4 as a single-question loop (docs/UNITS.md, part 4) ----------
+
+RETEST_DAYS = (3, 14)      # the first retest 3 days after practising, the second 2 weeks after that
+
+
+def _verdict(row):
+    try:
+        return json.loads(row["verdict"]) if row.get("verdict") else None
+    except (TypeError, ValueError):
+        return None
+
+
+def answer_schedule(rows, today):
+    """{ref: {...}} for level 4 (section 35). The first judged answer of a day counts:
+    the first one ever starts the question (stage 1, retest in 3 days); a later one is a
+    retest, good when the content is right and the marks from before are now right
+    (stage 2, retest in 2 weeks; then learned). A retest that is not good starts over
+    at stage 1. A try that could not be judged is practice and moves nothing."""
+    iso = _day(today).isoformat()
+    out = {}
+    for r in rows:
+        s = out.setdefault(r["ref"], {"stage": 0, "due": None, "learned": False, "days": set(), "last_ok": None,
+                                      "marks": [], "marks_day": None, "speech_s": None, "tries": 0})
+        s["days"].add(r["day"])
+        s["tries"] += 1
+        v = _verdict(r)
+        if r["try_no"] != 1 or v is None or r["day"] == s["marks_day"]:
+            continue
+        if s["stage"] == 0:
+            ok = None
+            s["stage"] = 1
+        else:
+            ok = bool(v.get("content_ok")) and all(v.get("fixed") or [])
+            s["stage"] = s["stage"] + 1 if ok else 1
+        s["last_ok"] = ok
+        s["learned"] = s["stage"] > len(RETEST_DAYS)
+        s["due"] = None if s["learned"] else (
+            _day(r["day"]) + timedelta(days=RETEST_DAYS[s["stage"] - 1])).isoformat()
+        s["marks"] = [{"said": m.get("said", ""), "better": m["better"]} for m in v.get("suggestions") or [] if m.get("better")]
+        s["marks_day"] = r["day"]
+        s["speech_s"] = r.get("speech_s")
+    for s in out.values():
+        s["tried_today"] = iso in s["days"]
+    return out
+
+
+def plan_answers(questions, sched, today, n=3):
+    """The level 4 questions offered by one press of "继续" (section 32): retests that
+    are due first (those not good last time before the rest, oldest first), then new
+    questions, system design and behavioural taking turns. The page answers the first
+    and moves to the next only when one is skipped."""
+    iso = _day(today).isoformat()
+    due = [q for q in questions if (s := sched.get(q["id"])) and s["stage"] and not s["learned"]
+           and not s["tried_today"] and s["due"] <= iso]
+    due.sort(key=lambda q: (sched[q["id"]]["last_ok"] is not False, sched[q["id"]]["due"]))
+    fresh = [q for q in questions if not (sched.get(q["id"]) or {}).get("stage")
+             and not (sched.get(q["id"]) or {}).get("tried_today")]
+    kinds = {}
+    for q in fresh:
+        kinds.setdefault(q["kind"], []).append(q)
+    started = {k: sum(1 for q in questions if q["kind"] == k and (sched.get(q["id"]) or {}).get("stage"))
+               for k in kinds}
+    order = sorted(kinds, key=lambda k: (started[k], k))
+    new = []
+    while any(kinds.values()):
+        for k in order:
+            if kinds[k]:
+                new.append(kinds[k].pop(0))
+    picked = [(q, "retest") for q in due[:n]]
+    picked += [(q, "new") for q in new[: n - len(picked)]]
+    return picked
+
+
+def answer_progress(questions, sched):
+    ids = {q["id"] for q in questions}
+    started = [i for i in ids if (sched.get(i) or {}).get("stage")]
+    return {"learned": sum(1 for i in started if sched[i]["learned"]), "started": len(started), "total": len(ids)}
+
+
+def answer_marks(rows, ref, today, redo):
+    """The marks to check in a new answer to `ref`: for the second answer right after the
+    feedback, those of today's first answer; for a first answer on a later day (a retest),
+    those of the last first answer before today. [] when there are none."""
+    iso = _day(today).isoformat()
+    for r in reversed(rows):
+        if r["ref"] != ref or r["try_no"] != 1:
+            continue
+        if (r["day"] == iso) != redo:
+            continue
+        v = _verdict(r)
+        if v is None:
+            continue
+        return ([{"said": m.get("said", ""), "better": m["better"]} for m in v.get("suggestions") or [] if m.get("better")],
+                r.get("speech_s"))
+    return [], None

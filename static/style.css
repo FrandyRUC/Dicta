@@ -456,6 +456,16 @@ b.off { color: var(--bad); background: #fde8e1; border-radius: 3px; padding: 0 1
 .talk-said { margin-top: 10px; color: var(--muted); }
 .talk-status { margin: 10px 0 0; min-height: 1.4em; }
 .talk-actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 12px; }
+
+/* ---------- level 4: one full answer ---------- */
+.ans-question { font-size: 20px; font-weight: 600; line-height: 1.5; margin: 12px 0 4px; }
+.ans-question.hidden-text { color: var(--muted); font-weight: 400; font-size: 17px; }
+.ans-marks { margin: 6px 0 10px; padding-left: 0; list-style: none; }
+.ans-marks li { margin: 6px 0; }
+.ans-marks li.hit { color: var(--good); }
+.ans-marks li.miss { color: var(--bad); }
+.ans-play { margin-left: 8px; vertical-align: middle; }
+.ans-compare { color: var(--muted); margin: 6px 0; }
 @media (max-width: 720px) { .talk-cols { grid-template-columns: 1fr; } }
 .talk-card.judged .talk-slide { max-height: 220px; width: auto; max-width: 100%; }
 

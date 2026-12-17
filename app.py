@@ -13,6 +13,7 @@ from flask import Flask, jsonify, redirect, render_template, request, send_file,
 from config import Config
 from db import (ACHIEVEMENTS, STAGES, stuck_items, trend, Store, achievement_info, build_session, check_achievements,
                 plan_next, plan_talk, talk_progress, answer_passed,
+                plan_answers, answer_schedule, answer_progress, answer_marks,
                 extra_round,
                 drill_words, is_technical,
                 item_schedule, streak)
@@ -25,6 +26,7 @@ from tts import Speaker, TTSError
 from judge import Judge, JudgeError
 import units as units_mod
 import cards as cards_mod
+import questions as questions_mod
 import json
 
 app = Flask(__name__)
@@ -36,6 +38,7 @@ phone_compare = PhoneCompare(pronouncer.dictionary)
 transcriber = Transcriber(Config)
 judge = Judge(Config)
 deck = cards_mod.Deck(Config.CARDS_DIR)
+bank = questions_mod.Bank(Config.BEHAVIOURAL_FILE, Config.QUESTIONS_FILE)
 app.logger.setLevel(logging.INFO)
 speaker = Speaker(Config, app.logger)
 
@@ -47,7 +50,7 @@ _spoken_corrections = set()
 def can_speak(text):
     """Only the content (and what the judge just wrote) is ever sent to the voice."""
     sp = _content_cache["speakable"]
-    return text in sp or text.lower() in sp or text in _spoken_corrections
+    return text in sp or text.lower() in sp or text in _spoken_corrections or text in bank.texts()
 
 
 def _interaction():
@@ -260,7 +263,13 @@ def api_next():
     if deck.problems:
         app.logger.warning("level 3 cards skipped: %s", "; ".join(deck.problems))
     talk = [{**cards_mod.public(c), "part": part} for c, part in plan_talk(cards, talk_stats, store.today())]
+    qs, sched = bank.questions(), answer_schedule(store.answer_rows("answer"), store.today())
+    if bank.problems:
+        app.logger.warning("level 4 questions skipped: %s", "; ".join(bank.problems))
+    answer = [{**q, "part": part, "hint": questions_mod.hint(q), "stage": (sched.get(q["id"]) or {}).get("stage", 0)}
+              for q, part in plan_answers(qs, sched, store.today())]
     return jsonify(**plan, talk=talk, talk_progress=talk_progress(cards, talk_stats),
+                   answer=answer, answer_progress=answer_progress(qs, sched),
                    day=store.today().isoformat(), done=store.today() in store.done_days())
 
 
@@ -620,18 +629,34 @@ def api_card_slide(card_id):
     return resp
 
 
+ANSWER_MIN_SPEECH_S = 60     # level 4: spoken for at least this long to pass
+
+
 @app.route("/api/answer-attempts", methods=["POST"])
 @login_required
 def api_answer_attempt():
-    """One try at a level 3 card: keep the audio, judge the transcript, save the try.
-    A try that cannot be transcribed or judged is saved as practice (passed NULL):
-    a fault of the system is never counted against the user."""
+    """One try at a level 3 card or a level 4 question: keep the audio, judge the
+    transcript, save the try. A try that cannot be transcribed or judged is saved as
+    practice (passed NULL): a fault of the system is never counted against the user.
+
+    Level 4 is a single-question loop (docs/UNITS.md, part 4): the first answer gets
+    the content in one sentence and at most two marks on the English; the second
+    answer right after only checks those marks; a first answer on a later day (a
+    retest) is judged in full and also checks the marks from last time."""
     form = request.form
-    if form.get("kind") != "talk":
+    kind = form.get("kind")
+    if kind == "talk":
+        item = deck.get(form.get("ref") or "")
+        if item is None:
+            return jsonify(error="unknown card"), 400
+        reference = " ".join(item["points"])
+    elif kind == "answer":
+        item = bank.get(form.get("ref") or "")
+        if item is None:
+            return jsonify(error="unknown question"), 400
+        reference = " ".join([item["text"], *item["points"]])
+    else:
         return jsonify(error="unknown kind"), 400
-    card = deck.get(form.get("ref") or "")
-    if card is None:
-        return jsonify(error="unknown card"), 400
     try:
         try_no, hint = int(form.get("try_no", 1)), int(form.get("hint", 0))
         if try_no not in (1, 2) or hint not in (0, 1):
@@ -647,6 +672,9 @@ def api_answer_attempt():
             return v
         metrics = {"answer_s": num("answer_s"), "speech_s": num("speech_s"), "pauses": num("pauses", int),
                    "long_pauses": num("long_pauses", int), "longest_pause_s": num("longest_pause_s")}
+        extra = {}
+        if kind == "answer":
+            extra = {"listens": num("listens", int, 50) or 0, "text_shown": int(form.get("text_shown") == "1")}
     except (TypeError, ValueError):
         return jsonify(error="bad attempt"), 400
 
@@ -663,48 +691,68 @@ def api_answer_attempt():
         day = store.today().isoformat()
         folder = Config.RECORDINGS_DIR / "answers" / day
         folder.mkdir(parents=True, exist_ok=True)
-        filename = f"talk-{card['id']}-{time.strftime('%H%M%S')}-{try_no}.{ext}"
+        filename = f"{kind}-{item['id']}-{time.strftime('%H%M%S')}-{try_no}.{ext}"
         (folder / filename).write_bytes(blob)
         filename = f"{day}/{filename}"
 
-    transcript = (form.get("transcript") or "").strip()[:5000] or None
+    transcript = (form.get("transcript") or "").strip()[:8000] or None
     error = None
     if not transcript and blob and transcriber.enabled:
         try:
-            transcript = transcriber.transcribe(blob, mime, "talk." + _AUDIO_TYPES[mime], " ".join(card["points"]),
-                                                timeout=60) or None
+            transcript = transcriber.transcribe(blob, mime, f"{kind}." + _AUDIO_TYPES[mime], reference,
+                                                timeout=90) or None
         except STTError as exc:
-            app.logger.warning("talk transcription failed: %s", exc)
+            app.logger.warning("%s transcription failed: %s", kind, exc)
             error = "转写失败"
     words = len(tokens(transcript)) if transcript else None
+    speech_s = metrics["speech_s"] or 0
 
+    marks, first_speech_s = [], None
+    if kind == "answer":
+        marks, first_speech_s = answer_marks(store.answer_rows("answer"), item["id"], store.today(), redo=try_no == 2)
     verdict, passed, content_ok, judge_ms = None, None, None, None
     if transcript and judge.enabled:
         started = time.monotonic()
         try:
-            verdict = judge.judge_talk(card, transcript)
+            if kind == "talk":
+                verdict = judge.judge_talk(item, transcript)
+                content_ok = sum(verdict["points"]) >= TALK_MIN_POINTS
+                passed = answer_passed(try_no, hint, content_ok, speech_s, TALK_MIN_SPEECH_S)
+            elif try_no == 2:
+                verdict = judge.judge_redo(item, transcript, marks) if marks else {"fixed": [], "note": ""}
+                passed = False                       # a second answer is practice
+            else:
+                verdict = judge.judge_answer(item, transcript, marks)
+                content_ok = verdict["content_ok"]
+                passed = answer_passed(try_no, hint, content_ok, speech_s, ANSWER_MIN_SPEECH_S)
+                for m in verdict["suggestions"]:     # the better versions can be listened to
+                    _spoken_corrections.add(m["better"])
             judge_ms = round((time.monotonic() - started) * 1000)
-            content_ok = sum(verdict["points"]) >= TALK_MIN_POINTS
-            passed = answer_passed(try_no, hint, content_ok, metrics["speech_s"], TALK_MIN_SPEECH_S)
         except Exception as exc:          # never lose the try: it is saved as practice
-            app.logger.warning("talk judge failed: %s", exc)
+            app.logger.warning("%s judge failed: %s", kind, exc)
             error = "判断失败"
+            verdict, passed, content_ok = None, None, None
     elif not transcript:
         error = error or "没有转写"
     else:
         error = "没有配置 OpenAI，没法判断"
-    speech_s = metrics["speech_s"] or 0
+    min_speech_s = TALK_MIN_SPEECH_S if kind == "talk" else ANSWER_MIN_SPEECH_S
     store.add_answer(
-        kind="talk", ref=card["id"], try_no=try_no, hint=hint, **metrics, words=words,
-        completed=int(speech_s >= TALK_MIN_SPEECH_S), transcript=transcript, filename=filename, mime=mime,
-        points=json.dumps(verdict["points"]) if verdict else None,
+        kind=kind, ref=item["id"], try_no=try_no, hint=hint, **metrics, **extra, words=words,
+        completed=int(speech_s >= min_speech_s), transcript=transcript, filename=filename, mime=mime,
+        points=json.dumps(verdict["points"]) if verdict and verdict.get("points") else None,
         content_ok=None if content_ok is None else int(content_ok),
         verdict=json.dumps(verdict, ensure_ascii=False) if verdict else None,
         passed=None if passed is None else int(passed), judge_ms=judge_ms)
     if verdict:
         verdict["ms"] = judge_ms
-    return jsonify(ok=True, passed=passed, judge=verdict, error=error, transcript=transcript,
-                   min_speech_s=TALK_MIN_SPEECH_S, min_points=TALK_MIN_POINTS)
+    out = dict(ok=True, passed=passed, judge=verdict, error=error, transcript=transcript, min_speech_s=min_speech_s)
+    if kind == "talk":
+        out["min_points"] = TALK_MIN_POINTS
+    else:
+        out.update(marks=marks, first_speech_s=first_speech_s)
+    return jsonify(**out)
+
 
 def _answer_view(row):
     view = {k: row[k] for k in ("id", "question", "answer_s", "speech_s", "pauses", "long_pauses",

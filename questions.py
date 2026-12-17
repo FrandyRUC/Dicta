@@ -1,0 +1,128 @@
+"""Level 4 questions (docs/UNITS.md, sections 18 and 30): one question answered in
+one to two minutes, practised as a single-question loop.
+
+Two sources, both re-read whenever they change:
+
+    BEHAVIOURAL_FILE (builtin/behavioural.md, in the repository)
+        - bq-01 Tell me about yourself.
+
+    QUESTIONS_FILE (questions.md in the private content folder; optional)
+        ## q-s3
+        - 问题：How would you design the ranking stage of a video feed?
+        - 要点：
+          1. first key point
+          2. second key point
+          3. third key point
+
+A system design question carries three key points, used to judge whether the
+core of the question was answered and shown as the hint. A behavioural question
+has none: the hint is the one-line structure. Records are kept by id.
+"""
+
+import re
+from pathlib import Path
+
+POINTS = 3
+BEHAVIOURAL_HINT = "Situation → what I did → result"
+
+_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$")
+_BQ_LINE = re.compile(r"^\s*[-*]\s+([A-Za-z]+-\d+)\s+(.+?)\s*$")   # "- bq-01 The question"
+_HEADING = re.compile(r"^##\s+(\S+)\s*$")
+_FIELD = re.compile(r"^\s*[-*]\s*(问题|要点)\s*[:：]\s*(.*?)\s*$")
+_POINT = re.compile(r"^\s*\d+[.)]\s+(.+?)\s*$")
+
+
+def parse_behavioural(text):
+    out, problems, seen = [], [], set()
+    for line in text.splitlines():
+        m = _BQ_LINE.match(line)
+        if not m:
+            continue
+        qid, q = m.group(1), m.group(2)
+        if qid in seen:
+            problems.append(f"{qid}: 编号重复")
+            continue
+        seen.add(qid)
+        out.append({"id": qid, "kind": "behavioural", "text": q, "points": []})
+    return out, problems
+
+
+def parse_design(text):
+    qs, problems, q, field = [], [], None, None
+    for line in text.splitlines():
+        m = _HEADING.match(line)
+        if m:
+            q = {"id": m.group(1), "kind": "design", "text": "", "points": []}
+            qs.append(q)
+            field = None
+            continue
+        if q is None:
+            continue
+        f = _FIELD.match(line)
+        if f:
+            field = f.group(1)
+            if field == "问题":
+                q["text"] = f.group(2)
+            continue
+        p = _POINT.match(line)
+        if p and field == "要点":
+            q["points"].append(p.group(1))
+    good, seen = [], set()
+    for q in qs:
+        if not _ID.match(q["id"]) or q["id"] in seen:
+            problems.append(f"{q['id']}: 编号不能用或者重复")
+        elif not q["text"]:
+            problems.append(f"{q['id']}: 没写问题")
+        elif len(q["points"]) != POINTS:
+            problems.append(f"{q['id']}: 要点应该是 {POINTS} 条，现在是 {len(q['points'])} 条")
+        else:
+            seen.add(q["id"])
+            good.append(q)
+    return good, problems
+
+
+class _File:
+    def __init__(self, path, parse):
+        self.path, self.parse = Path(path), parse
+        self.mtime, self.items, self.problems = None, [], []
+
+    def read(self):
+        if not self.path.is_file():
+            self.mtime, self.items, self.problems = None, [], []
+            return []
+        mtime = self.path.stat().st_mtime
+        if mtime != self.mtime:
+            self.items, self.problems = self.parse(self.path.read_text(encoding="utf-8"))
+            self.mtime = mtime
+        return self.items
+
+
+class Bank:
+    """All level 4 questions: behavioural first, then system design. An id that
+    appears in both files keeps the behavioural one."""
+
+    def __init__(self, behavioural_file, questions_file):
+        self.files = [_File(behavioural_file, parse_behavioural), _File(questions_file, parse_design)]
+
+    def questions(self):
+        out, seen = [], set()
+        for f in self.files:
+            for q in f.read():
+                if q["id"] not in seen:
+                    seen.add(q["id"])
+                    out.append(q)
+        return out
+
+    @property
+    def problems(self):
+        return [p for f in self.files for p in f.problems]
+
+    def get(self, qid):
+        return next((q for q in self.questions() if q["id"] == qid), None)
+
+    def texts(self):
+        return {q["text"] for q in self.questions()}
+
+
+def hint(q):
+    return q["points"] if q["kind"] == "design" else [BEHAVIOURAL_HINT]
