@@ -119,7 +119,9 @@ pytest
 
 ## Docs
 
-- [Product requirements](docs/PRD.md)
+- [Product vision](docs/VISION.md)
+- [Five levels: plan and design](docs/UNITS.md)
+- [Product requirements (history)](docs/PRD.md)
 - [Technical design](docs/DESIGN.md)
 
 ## Tech stack
