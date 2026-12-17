@@ -518,7 +518,7 @@ def test_recall_judged_by_meaning(client, monkeypatch):
     import app as app_module
     monkeypatch.setattr(app_module.Config, "OPENAI_API_KEY", "k")
     calls = []
-    def fake(prompt, key, model, timeout=20):
+    def fake(prompt, key, model, timeout=20, tier=None):
         calls.append(prompt)
         return ('{"meaning": 90, "expression": 70, "corrected": "Let me clarify the requirements first.",'
                 ' "tips": ["clarify 后面直接跟宾语"], "phrase_note": ""}')

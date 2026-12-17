@@ -1,6 +1,6 @@
 import pytest
 
-from judge import JudgeError, parse_reply
+from judge import Judge, JudgeError, parse_reply
 
 
 def test_parse_reply():
@@ -15,3 +15,32 @@ def test_parse_reply():
 def test_parse_reply_refuses(bad):
     with pytest.raises(JudgeError):
         parse_reply(bad)
+
+
+class Cfg:
+    OPENAI_API_KEY = "k"
+    OPENAI_TEXT_MODEL = "text-model"
+    OPENAI_JUDGE_MODEL = "fast-model"
+    OPENAI_JUDGE_TIER = "ultrafast"
+
+
+REPLY = '{"meaning": 85, "expression": 90, "corrected": "Fine.", "tips": []}'
+
+
+def test_fast_route_first_then_falls_back_and_remembers():
+    calls = []
+    def call(prompt, key, model, tier=None, **kw):
+        calls.append((model, tier))
+        if model == "fast-model":
+            raise JudgeError("HTTP 404: model not found", status=404)
+        return REPLY
+    j = Judge(Cfg, call=call)
+    out = j.judge("T", "中", [], "said")
+    assert out["passed_meaning"] and out["model"] == "text-model"
+    j.judge("T", "中", [], "said")
+    assert calls == [("fast-model", "ultrafast"), ("text-model", None), ("text-model", None)]
+
+
+def test_fast_route_used_when_it_works():
+    j = Judge(Cfg, call=lambda prompt, key, model, tier=None, **kw: REPLY)
+    assert j.judge("T", "中", [], "said")["model"] == "fast-model (ultrafast)"

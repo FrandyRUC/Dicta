@@ -58,8 +58,11 @@ class Config:
     OPENAI_STT_MODEL = os.environ.get("OPENAI_STT_MODEL", "gpt-transcribe")
     # Chinese translation of each example sentence (made once, then kept in the database).
     OPENAI_TEXT_MODEL = os.environ.get("OPENAI_TEXT_MODEL", "gpt-6-luna")
-    # Judges a recall try: meaning, corrections (docs/UNITS.md). A fast model keeps the wait short.
-    OPENAI_JUDGE_MODEL = os.environ.get("OPENAI_JUDGE_MODEL") or OPENAI_TEXT_MODEL
+    # Judges a recall try: meaning, corrections (docs/UNITS.md). It is waited for after every
+    # answer, so a fast model on the fastest service tier; if the key cannot use them, the
+    # text model on the standard tier is used instead (see judge.Judge).
+    OPENAI_JUDGE_MODEL = os.environ.get("OPENAI_JUDGE_MODEL", "gpt-6-astra")
+    OPENAI_JUDGE_TIER = os.environ.get("OPENAI_JUDGE_TIER", "ultrafast")
     # auto | azure | openai | browser
     TTS_PROVIDER = os.environ.get("TTS_PROVIDER", "auto")
     # A recording at or above this score passes. Passing on one day = stage 1

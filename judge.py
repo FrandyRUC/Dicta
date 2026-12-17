@@ -35,7 +35,9 @@ Do not mark down spelling variants of technical terms or numbers written as digi
 
 
 class JudgeError(Exception):
-    pass
+    def __init__(self, message, status=None):
+        super().__init__(message)
+        self.status = status
 
 
 def _prompt(target, chinese, phrases, said):
@@ -77,13 +79,15 @@ def parse_reply(text):
     }
 
 
-def openai_judge(prompt, key, model, timeout=20):
+def openai_judge(prompt, key, model, timeout=20, tier=None):
     payload = {"model": model, "instructions": INSTRUCTIONS, "input": prompt}
+    if tier:
+        payload["service_tier"] = tier
     try:
         raw = _post("https://api.openai.com/v1/responses", json.dumps(payload).encode("utf-8"),
                     {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}, timeout=timeout)
     except TTSError as exc:
-        raise JudgeError(str(exc)) from exc
+        raise JudgeError(str(exc), status=exc.status) from exc
     out = _output_text(json.loads(raw))
     if not out:
         raise JudgeError("empty reply")
@@ -91,19 +95,42 @@ def openai_judge(prompt, key, model, timeout=20):
 
 
 class Judge:
+    """The fast route first (a small model on the fastest service tier); when that
+    is refused (no access, tier not offered), the text model on the standard tier,
+    and the fast route is not tried again until the app restarts."""
+
     def __init__(self, config, call=openai_judge):
         self.config = config
         self.call = call
+        self.fast_ok = True
 
     @property
     def enabled(self):
         return bool(self.config.OPENAI_API_KEY)
 
+    def _routes(self):
+        c = self.config
+        fast = (c.OPENAI_JUDGE_MODEL, c.OPENAI_JUDGE_TIER or None)
+        slow = (c.OPENAI_TEXT_MODEL, None)
+        return [fast, slow] if self.fast_ok and fast != slow else [slow]
+
     def judge(self, target, chinese, phrases, said):
         if not self.enabled:
             raise JudgeError("OPENAI_API_KEY is not set")
-        reply = self.call(_prompt(target, chinese, phrases, said), self.config.OPENAI_API_KEY,
-                          self.config.OPENAI_JUDGE_MODEL)
-        out = parse_reply(reply)
-        out["passed_meaning"] = out["meaning"] >= PASS_MEANING
-        return out
+        prompt = _prompt(target, chinese, phrases, said)
+        routes = self._routes()
+        for n, (model, tier) in enumerate(routes):
+            try:
+                # the fast route must be fast: if it hangs, the standard one still has time
+                reply = self.call(prompt, self.config.OPENAI_API_KEY, model, tier=tier, timeout=8 if tier else 20)
+            except JudgeError as exc:
+                if n == len(routes) - 1:
+                    raise
+                if exc.status in (400, 403, 404):       # not available to this key: stop trying it
+                    self.fast_ok = False
+                continue
+            out = parse_reply(reply)
+            out["passed_meaning"] = out["meaning"] >= PASS_MEANING
+            out["model"] = model + (f" ({tier})" if tier else "")
+            return out
+        raise JudgeError("no route")

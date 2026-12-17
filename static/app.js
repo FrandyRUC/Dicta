@@ -1076,7 +1076,10 @@ function renderFeedback(R, said, res, local, timing) {
   if (res && res.judge_error) ref.push("AI 没判断出来，这次按短语比对");
   if (timing.pron !== null && timing.pron !== undefined) ref.push(`发音参考 ${timing.pron}`);
   if (timing.fluency !== null && timing.fluency !== undefined) ref.push(`流利度 ${timing.fluency}`);
-  if (timing.totalMs) ref.push(`说完 ${(timing.totalMs / 1000).toFixed(1)} 秒出结果`);
+  if (timing.totalMs) {
+    ref.push(`说完 ${(timing.totalMs / 1000).toFixed(1)} 秒出结果（转写 ${(timing.textMs / 1000).toFixed(1)} 秒` +
+      (timing.judgeMs ? `，判断 ${(timing.judgeMs / 1000).toFixed(1)} 秒）` : "）"));
+  }
   $("recall-ref").textContent = ref.join(" · ");
   return { passed, J, changed: J ? hasChanges(said, J.corrected) : false };
 }
@@ -1100,7 +1103,9 @@ async function scoreRecall(rec) {
     text = await Promise.race([p, sleep(12000).then(() => null)]);
     if (text !== null) engine = "openai";
   }
-  const az = await azP;
+  // Azure's scores are for reference only: with the text in hand, judging does not wait for them
+  const az = text && text.trim() ? await Promise.race([azP, sleep(150).then(() => null)]) : await azP;
+  if (!az && text && text.trim()) rec.azLater = azP;
   if ((!text || !text.trim()) && az && az.heard) { text = az.heard; engine = "azure"; }
   if ((!text || !text.trim()) && rec.recognition) {
     await Promise.race([rec.recogDone, sleep(1500)]);
@@ -1145,7 +1150,17 @@ async function afterRecall(rec, r, stoppedAt) {
   const totalMs = Math.round(performance.now() - stoppedAt);
   reportClient("score_timing", R.text, `回忆：停止后 ${(textMs / 1000).toFixed(2)} 秒出文字，${(totalMs / 1000).toFixed(2)} 秒出结果` +
     `${res.judge ? `（判断 ${(res.judge.ms / 1000).toFixed(2)} 秒）` : ""}，转写 ${rec.pieces || 0} 段边说边传`);
-  const fb = renderFeedback(R, r.text, res, local, { pron: r.pron, fluency: r.fluency, totalMs });
+  const fb = renderFeedback(R, r.text, res, local, {
+    pron: r.pron, fluency: r.fluency, totalMs, textMs, judgeMs: res.judge ? res.judge.ms : null,
+  });
+  if (rec.azLater) {
+    rec.azLater.then((az) => {
+      if (!az || state.recall !== R || az.pron === null) return;
+      const el = $("recall-ref");
+      el.textContent = [`发音参考 ${az.pron}`, az.fluency !== null ? `流利度 ${az.fluency}` : null, el.textContent]
+        .filter(Boolean).join(" · ");
+    });
+  }
   if (s) {
     s.done.add(item.id + "#" + R.k);
     if (fb.passed) s.passed.add(item.id + "#" + R.k);
@@ -1450,6 +1465,8 @@ async function startRecording() {
     return;
   }
   const rec = { stream, chunks: [], heard: [], recognition: null, item, gen, noSpeech: false, active: true, recall: recallActive() };
+  // what is being said: in recall the card (a short piece), else the sentence
+  rec.target = rec.recall ? state.recall.text : item.example;
   // recall with OpenAI: transcribe in pieces while speaking, so the text is ready soon after the end
   if (rec.recall && state.stt === "openai") {
     rec.chunked = true;
@@ -1475,7 +1492,7 @@ async function startRecording() {
           else interim += e.results[i][0].transcript + " ";
         }
         rec.interim = interim;
-        if (rec.vad) rec.vad.setReachedEnd(reachedEnd(rec.item.example, heardText(rec)));
+        if (rec.vad) rec.vad.setReachedEnd(reachedEnd(rec.target, heardText(rec)));
       };
       const listening = new Promise((resolve) => { r.onaudiostart = resolve; });
       // Chrome ends recognition on its own after a pause; restart it while
@@ -1511,7 +1528,7 @@ async function startRecording() {
     rec.azure = openAzureStream(rec.recall ? { example: "", recall: true } : item);
     if (rec.azure) {
       rec.azure.onPartial = (text) => {
-        rec.reached = reachedEnd(item.example, text);
+        rec.reached = reachedEnd(rec.target, text);
         if (rec.vad) rec.vad.setReachedEnd(rec.reached);
       };
     }
@@ -1561,8 +1578,10 @@ function watchLevel(rec) {
   }
   const buf = new Float32Array(an.fftSize);
   const vad = createVad(rec.recall
-    // from memory: more thinking before and during; silence brings hints instead of ending it
-    ? { expectedMs: 1.3 * expectedSpeakingMs(rec.item.example, state.modelMs.get(rec.item.example)), noSpeechMs: 30000, maxMs: 45000 }
+    // from memory, a short piece, maybe in other words: the end of the card's words
+    // (when heard) ends it at once; otherwise a 1 s pause, 2 s early in the piece.
+    // Waiting before the first word is long: 10 s brings the answer instead.
+    ? { expectedMs: expectedSpeakingMs(rec.target, state.modelMs.get(rec.target)), silenceMs: 1000, earlySilenceMs: 2000, noSpeechMs: 30000, maxMs: 45000 }
     : { expectedMs: expectedSpeakingMs(rec.item.example, state.modelMs.get(rec.item.example)) });
   rec.vad = vad;
   if (rec.reached) vad.setReachedEnd(true);
@@ -1621,7 +1640,9 @@ async function stopRecording() {
     return;
   }
   if (rec.chunked && !rec.noSpeech) {
-    if (rec.segmenter.speechMs() > 150 || !rec.pieces) sendPiece(rec);   // the last piece
+    // the last piece, without the pause that ended it (a shorter file comes back sooner)
+    const quiet = rec.lastVoice ? Math.max(0, stoppedAt - rec.lastVoice - 300) : 0;
+    if (rec.segmenter.speechMs() > 150 || !rec.pieces) sendPiece(rec, quiet);
     rec.textPromise = joinPieceTexts(rec, blob);
   } else if (state.stt === "openai" && (state.engine === "browser" || rec.recall) && !rec.noSpeech && blob.size) {
     rec.sttPromise = transcribe(blob, rec.item.example);   // only its technical terms are passed on
@@ -2163,9 +2184,16 @@ function makeResampler(inRate, outRate = 16000) {
   };
 }
 
-/* Transcribing in pieces (recall): what was recorded since the last cut goes off now. */
-function sendPiece(rec) {
+/* Transcribing in pieces (recall): what was recorded since the last cut goes off now.
+   `trimMs`: drop that much from the end (the pause that ended the recording). */
+function sendPiece(rec, trimMs = 0) {
   const pcm = rec.pcm.splice(0);
+  let drop = Math.floor((trimMs / 1000) * 16000);
+  while (drop > 0 && pcm.length) {
+    const last = pcm[pcm.length - 1];
+    if (last.length <= drop) { drop -= last.length; pcm.pop(); }
+    else { pcm[pcm.length - 1] = last.subarray(0, last.length - drop); drop = 0; }
+  }
   if (!pcm.length) return;
   const wav = new Blob([pcmToWav(pcm, 16000)], { type: "audio/wav" });
   rec.pieces++;
