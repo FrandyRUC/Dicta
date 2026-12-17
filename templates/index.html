@@ -253,6 +253,30 @@
       </div>
     </section>
 
+    <!-- Level 3: talk about a slide card (docs/UNITS.md, part 3) -->
+    <section id="view-talk" class="view" hidden>
+      <div class="card talk-card" id="talk-card">
+        <div class="card-head">
+          <span class="kicker" id="talk-where"></span>
+          <button class="btn small ghost" id="btn-talk-leave" title="不讲了，回到这一组的总结（Esc）">离开 <kbd>Esc</kbd></button>
+        </div>
+        <h2 class="talk-title" id="talk-title"></h2>
+        <img class="talk-slide" id="talk-slide" alt="幻灯片">
+        <p class="talk-focus" id="talk-focus"></p>
+        <div class="talk-meter" id="talk-meter" hidden>
+          <span id="talk-clock"></span>
+          <div class="level"><i id="talk-level"></i></div>
+        </div>
+        <ol class="talk-points" id="talk-points" hidden></ol>
+        <div class="talk-feedback" id="talk-feedback" hidden></div>
+        <p class="auto-state talk-status" id="talk-status"></p>
+        <div class="talk-actions">
+          <button class="btn" id="btn-talk-hint">看要点 <kbd>H</kbd></button>
+          <button class="btn start" id="btn-talk-main">开始讲 <kbd>⏎</kbd></button>
+        </div>
+      </div>
+    </section>
+
     <!-- Self-check -->
     <section id="view-check" class="view" hidden>
       <h1>自检</h1>
@@ -280,5 +304,6 @@
   <script src="{{ static_url('activity.js') }}" defer></script>
   <script src="{{ static_url('selfcheck.js') }}" defer></script>
   <script src="{{ static_url('assess.js') }}" defer></script>
+  <script src="{{ static_url('answer.js') }}" defer></script>
 </body>
 </html>

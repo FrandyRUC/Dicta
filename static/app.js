@@ -643,11 +643,15 @@ function renderUnitsHome(n) {
   const unitQ = n.queue.filter((q) => q.part === "unit");
   const level = u ? u.level : 2;
   $("hero-kicker").textContent = n.done ? "今天已经练过 ✓ 想多练就接着来" : `闯关 · 第 ${level} 关 ${LEVEL_NAMES[level] || ""}`;
-  $("hero-title").textContent = u ? `第 ${u.number} 单元 · ${u.title.split(" — ")[0]}` : "互动表达";
+  const talkCards = n.talk || [];
+  $("hero-title").textContent = u ? `第 ${u.number} 单元 · ${u.title.split(" — ")[0]}`
+    : n.queue.length ? "互动表达" : "讲卡片";
+  if (!u && !n.queue.length && talkCards.length) $("hero-kicker").textContent = n.done ? "今天已经练过 ✓ 想多练就接着来" : "闯关 · 第 3 关 讲卡片";
   const c = n.counts, parts = [];
   if (c.review) parts.push(`待复习 ${c.review} 句`);
   if (c.interaction) parts.push(`互动表达 ${c.interaction} 句`);
   if (unitQ.length) parts.push(`第 ${u.number} 单元第 ${unitQ[0].pos}–${unitQ[unitQ.length - 1].pos} 句（共 ${unitQ[0].of} 句）`);
+  if (talkCards.length) parts.push(`讲卡片 ${talkCards.map((c) => c.id).join("、")}`);
   $("hero-plan").textContent = "这次练：" + parts.join(" · ");
   btn.textContent = "继续";
   btn.dataset.action = "units";
@@ -658,6 +662,8 @@ function renderUnitsHome(n) {
   const sum = (arr, k) => arr.reduce((a, x) => a + x[k], 0);
   const line = [`回忆过关：系统设计 ${sum(design, "recalled")} / ${sum(design, "total")} 句`];
   if (inter) line.push(`互动表达 ${inter.recalled} / ${inter.total} 句`);
+  const tp = n.talk_progress;
+  if (tp && tp.total) line.push(`讲卡片 ${tp.passed} / ${tp.total} 张`);
   $("hero-units").hidden = false;
   $("hero-units").textContent = line.join(" · ");
 }
@@ -665,7 +671,7 @@ function renderUnitsHome(n) {
 function renderHome() {
   const t = state.today;
   if (!t) return;
-  const units = state.next && state.next.queue.length ? state.next : null;
+  const units = state.next && (state.next.queue.length || (state.next.talk || []).length) ? state.next : null;
   $("hero-units").hidden = true;
   $("hero").querySelector(".plan-settings").hidden = !!units;
   if (units) {
@@ -753,8 +759,21 @@ async function moreRound() {
 async function startUnits() {
   try { state.next = await api("/api/next"); } catch (e) { toast(e.message); return; }
   const n = state.next;
-  if (!n.queue.length) { renderHome(); return; }
-  startSession({ mode: "units", queue: n.queue.map((q) => ({ ...q })), pos: 0, wasDone: !!n.done });
+  const cards = n.talk || [];
+  if (!n.queue.length) {
+    // nothing to recall: only the slide cards (level 3)
+    if (cards.length && typeof runTalk === "function") {
+      const results = await runTalk(cards);
+      if (results.length) {
+        try { renderStreak((await api("/api/day-done", { method: "POST" })).streak); } catch { /* not counted, then */ }
+      }
+      if (state.view === "talk") switchView("home");
+      return;
+    }
+    renderHome();
+    return;
+  }
+  startSession({ mode: "units", queue: n.queue.map((q) => ({ ...q })), pos: 0, wasDone: !!n.done, talk: cards });
 }
 
 function startToday() {
@@ -2448,6 +2467,12 @@ async function finishSession(completed) {
         for (const a of r.achievements) { s.badges.push(a); setTimeout(() => popBadge(a), 900); }
       } catch (e) { toast(e.message); }
     }
+    // level 3: the slide cards of the round, after its recall cards
+    if (s.mode === "units" && s.talk && s.talk.length && !s.talkDone && typeof runTalk === "function") {
+      s.talkDone = true;
+      s.talkResults = await runTalk(s.talk);
+      if (state.view !== "talk") return;          // left for another page
+    }
     // a minute on the top problem words, then the summary of both
     if (await startTailDrill(s)) return;
   }
@@ -2826,8 +2851,9 @@ function switchView(name) {
   for (const t of document.querySelectorAll(".tab"))
     t.classList.toggle("active", t.dataset.view === name || (name === "assess" && t.dataset.view === "progress") ||
       (!["progress", "check", "assess"].includes(name) && t.dataset.view === "home"));
-  for (const v of ["home", "practice", "summary", "progress", "check", "assess"]) $("view-" + v).hidden = v !== name;
+  for (const v of ["home", "practice", "summary", "progress", "check", "assess", "talk"]) $("view-" + v).hidden = v !== name;
   if (name !== "assess" && typeof cancelAssessAnswer === "function") cancelAssessAnswer();
+  if (name !== "talk" && typeof cancelTalk === "function") cancelTalk();
   if (name !== "practice") { cancelAuto(); stopSpeech(); }
   if (name === "progress") renderProgress().catch((e) => toast(e.message));
   if (name === "home") loadToday().then(renderHome).catch((e) => toast(e.message));
