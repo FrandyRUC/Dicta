@@ -296,9 +296,9 @@ def api_recall_attempt():
             matched = verdict["passed_meaning"]
             verdict["ms"] = round((time.monotonic() - started) * 1000)
             _spoken_corrections.add(verdict["corrected"])
-        except JudgeError as exc:
+        except Exception as exc:          # never lose the try: fall back to the phrase check
             app.logger.warning("recall judge failed: %s", exc)
-            error = str(exc)
+            error = str(exc) or exc.__class__.__name__
     passed = store.add_recall(item["id"], hint, try_no, hits, total, matched, heard=heard, pron=pron,
                               fluency=fluency, card=card,
                               meaning=verdict["meaning"] if verdict else None,
