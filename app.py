@@ -12,6 +12,7 @@ from flask import Flask, jsonify, redirect, render_template, request, send_file,
 
 from config import Config
 from db import (ACHIEVEMENTS, STAGES, stuck_items, trend, Store, achievement_info, build_session, check_achievements,
+                plan_next,
                 extra_round,
                 drill_words, is_technical,
                 item_schedule, streak)
@@ -21,6 +22,7 @@ from pronounce import PhoneCompare, Pronouncer
 from stt import STTError, Transcriber
 from translate import TranslationError, Translator
 from tts import Speaker, TTSError
+import units as units_mod
 
 app = Flask(__name__)
 app.config.from_object(Config)
@@ -32,23 +34,43 @@ transcriber = Transcriber(Config)
 app.logger.setLevel(logging.INFO)
 speaker = Speaker(Config, app.logger)
 
-_content_cache = {"mtime": None, "sections": [], "items": [], "speakable": set()}
+_content_cache = {"mtime": None, "sections": [], "items": [], "speakable": set(), "units": []}
+
+
+def _interaction():
+    """The interaction expressions, as section 0 ([] when the file is missing)."""
+    path = Config.INTERACTION_FILE
+    if not path.exists():
+        return [], []
+    _, items = parse_file(path)
+    for i in items:
+        i["section"], i["section_title"] = units_mod.INTERACTION_SECTION, units_mod.INTERACTION_TITLE
+    section = {"number": units_mod.INTERACTION_SECTION, "title": units_mod.INTERACTION_TITLE}
+    return ([section] if items else []), items
 
 
 def load_content():
     """Parse the content file, re-reading it whenever it changes on disk."""
     path = Config.CONTENT_FILE
-    mtime = path.stat().st_mtime
+    extra = Config.INTERACTION_FILE
+    mtime = (path.stat().st_mtime, extra.stat().st_mtime if extra.exists() else None)
     if _content_cache["mtime"] != mtime:
         sections, items = parse_file(path)
+        inter_sections, inter_items = _interaction()
+        sections, items = sections + inter_sections, items + inter_items
+        for i in items:
+            i.update(units_mod.recall_view(i))
         speakable = set()
         for i in items:
             speakable.add(i["example"].strip())
             speakable.add(i["expression"].strip())
+            if i.get("interviewer"):
+                speakable.add(i["interviewer"])           # read before the sentence, in recall
             speakable.update(w.lower() for w in tokens(i["example"]))
             speakable.update(w.lower() for w in tokens(i["expression"]))
         speakable.update(q["text"] for q in assess.QUESTIONS)      # the assessment's questions are read aloud
-        _content_cache.update(mtime=mtime, sections=sections, items=items, speakable=speakable)
+        _content_cache.update(mtime=mtime, sections=sections, items=items, speakable=speakable,
+                              units=units_mod.build_units(sections, items))
         # abbreviations in the content: shown red when wrong, never drilled on their own
         store.not_drilled = frozenset(
             t.lower() for i in items for text in (i["example"], i["expression"])
@@ -200,6 +222,45 @@ def api_today():
         attempts_today=store.today_count(),
         usage=store.usage_today(Config.USAGE_IDLE_SECONDS),
     )
+
+
+@app.route("/api/next")
+@login_required
+def api_next():
+    """What one press of "继续" holds (see docs/UNITS.md), each sentence with its
+    place in its unit and the sentence before it."""
+    load_content()
+    units = _content_cache["units"]
+    stats = store.item_stats(Config.PASS_SCORE)
+    plan = plan_next(units, stats, store.recall_stats(), store.today())
+    where = {i: (u, k) for u in units for k, i in enumerate(u["items"])}
+    for q in plan["queue"]:
+        u, k = where[q["id"]]
+        q.update(unit=u["id"], unit_title=u["title"], pos=k + 1, of=len(u["items"]),
+                 prev=u["items"][k - 1] if k and u["kind"] != "interaction" else None)
+    return jsonify(**plan, day=store.today().isoformat(), done=store.today() in store.done_days())
+
+
+@app.route("/api/recall-attempts", methods=["POST"])
+@login_required
+def api_recall_attempt():
+    """One try at saying a sentence from memory."""
+    data = request.get_json(silent=True) or {}
+    _, items = load_content()
+    if data.get("item_id") not in {i["id"] for i in items}:
+        return jsonify(error="unknown item"), 400
+    try:
+        hint, try_no = int(data.get("hint", 1)), int(data.get("try_no", 1))
+        hits, total = int(data.get("hits", 0)), int(data.get("total", 0))
+        if not (1 <= hint <= 4 and try_no in (1, 2) and 0 <= hits <= total <= 200):
+            raise ValueError
+        pron, fluency = _number(data.get("pron")), _number(data.get("fluency"))
+    except (TypeError, ValueError):
+        return jsonify(error="bad recall attempt"), 400
+    heard = str(data["heard"])[:500] if data.get("heard") is not None else None
+    passed = store.add_recall(data["item_id"], hint, try_no, hits, total, bool(data.get("matched")),
+                              heard=heard, pron=pron, fluency=fluency)
+    return jsonify(ok=True, passed=passed)
 
 
 def _number(value, low=0.0, high=100.0):

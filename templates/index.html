@@ -28,6 +28,7 @@
         <h1 class="hero-title" id="hero-title"></h1>
         <p class="hero-plan" id="hero-plan"></p>
         <p class="hero-usage" id="hero-usage" hidden></p>
+        <p class="hero-units" id="hero-units" hidden></p>
         <button class="btn start" id="btn-start">开始今天的练习</button>
         <div class="plan-settings">
           <label>每天新句
@@ -68,6 +69,22 @@
           <span class="chip" id="category"></span>
           <span class="chip stage" id="stage"></span>
           <span class="combo" id="combo" hidden></span>
+        </div>
+        <div class="recall" id="recall" hidden>
+          <div class="recall-where" id="recall-where"></div>
+          <p class="recall-prev" id="recall-prev"></p>
+          <div class="recall-asked" id="recall-asked" hidden>
+            <button class="btn small" id="btn-asked" title="再听一遍面试官的话">🔊 面试官</button>
+            <span class="asked-text" id="asked-text" hidden></span>
+          </div>
+          <div class="recall-hints" id="recall-hints"></div>
+          <button class="btn small" id="btn-hint" title="卡住了：再给一层提示（H）">提示 <kbd>H</kbd></button>
+          <div class="recall-answer" id="recall-answer" hidden>
+            <p class="recall-sentence" id="recall-sentence"></p>
+            <div class="recall-phrases" id="recall-phrases"></div>
+            <div class="recall-zh" id="recall-zh"></div>
+            <div class="recall-ref" id="recall-ref"></div>
+          </div>
         </div>
         <h1 class="expression" id="expression">
           <span id="expression-text"></span>
@@ -126,7 +143,7 @@
         <label class="check" title="排查评分问题时用：在成绩下面显示识别器听成了什么"><input type="checkbox" id="show-heard"> 显示识别到的文字</label>
         <label id="voice-wrap" hidden>声音 <select id="voice"></select></label>
       </div>
-      <p class="keys">空格 播放/暂停 · R 录音/停止 · P 回放我的 · T 句子中文 · E 读表达 · S 慢速 · A 自动 · 回车 继续 · ← → 切换 · Esc 停止</p>
+      <p class="keys">空格 播放/暂停 · R 录音/停止 · P 回放我的 · T 句子中文 · E 读表达 · S 慢速 · A 自动 · 回车 继续 · ← → 切换 · Esc 停止 · 回忆时 H 提示</p>
     </section>
 
     <!-- Summary -->
@@ -254,6 +271,7 @@
   <script src="{{ static_url('match.js') }}" defer></script>
   <script src="{{ static_url('azure.js') }}" defer></script>
   <script src="{{ static_url('vad.js') }}" defer></script>
+  <script src="{{ static_url('recall.js') }}" defer></script>
   <script src="{{ static_url('app.js') }}" defer></script>
   <script src="{{ static_url('activity.js') }}" defer></script>
   <script src="{{ static_url('selfcheck.js') }}" defer></script>

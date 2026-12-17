@@ -78,6 +78,22 @@ CREATE TABLE IF NOT EXISTS assessments (
     listens INTEGER,             -- times the question was played
     text_shown INTEGER NOT NULL DEFAULT 0
 );
+-- recall tries (level 2, see docs/UNITS.md): said from memory, original hidden
+CREATE TABLE IF NOT EXISTS recall_attempts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    item_id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    day TEXT NOT NULL,
+    hint INTEGER NOT NULL,       -- highest rung of the hint ladder shown: 1 none … 4 Chinese
+    try_no INTEGER NOT NULL,     -- 1, or 2 after seeing the original
+    hits INTEGER NOT NULL,       -- phrases (or content words) said
+    total INTEGER NOT NULL,
+    matched INTEGER NOT NULL,    -- all phrases said (sentence mode: 70 % of the content words)
+    passed INTEGER NOT NULL,     -- matched on the first try with at most keywords as a hint
+    heard TEXT,
+    pron REAL,                   -- Azure's unscripted pronunciation score, for reference only
+    fluency REAL
+);
 CREATE TABLE IF NOT EXISTS recordings (
     item_id TEXT NOT NULL,
     kind TEXT NOT NULL,          -- first | latest
@@ -168,6 +184,27 @@ class Store:
 
     def today(self):
         return self.now().date()
+
+    # ---------- recall (level 2) ----------
+
+    def add_recall(self, item_id, hint, try_no, hits, total, matched, heard=None, pron=None, fluency=None):
+        """One recall try; returns whether it passed (see recall_passed)."""
+        now = self.now()
+        passed = recall_passed(hint, try_no, matched)
+        with self._conn() as conn:
+            conn.execute(
+                "INSERT INTO recall_attempts (item_id, created_at, day, hint, try_no, hits, total,"
+                " matched, passed, heard, pron, fluency) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (item_id, now.isoformat(timespec="seconds"), now.date().isoformat(), hint, try_no,
+                 hits, total, int(bool(matched)), int(passed), heard, pron, fluency),
+            )
+        return passed
+
+    def recall_stats(self):
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT item_id, day, passed FROM recall_attempts ORDER BY id").fetchall()
+        return recall_from_rows(rows)
 
     # ---------- attempts ----------
 
@@ -612,6 +649,116 @@ def build_session(items, stats, today, new_per_day=8, size=10, extra_new=0, max_
         "new_today_left": len(new_items) - n_new,
         "reviews_left": len(reviews) - n_rev,
         "weak_left": len(weak) - n_weak,
+    }
+
+
+# ---------- units and recall (see docs/UNITS.md) ----------
+
+def recall_passed(hint, try_no, matched):
+    """A pass: everything to learn was said, on the first try, with at most the keywords shown."""
+    return bool(matched) and try_no == 1 and hint <= 2
+
+
+def recall_from_rows(rows):
+    out = {}
+    for r in rows:
+        s = out.setdefault(r["item_id"], {"passed": False, "days": set(), "last_day": None})
+        s["days"].add(r["day"])
+        s["last_day"] = r["day"]
+        if r["passed"]:
+            s["passed"] = True
+    return out
+
+
+def unit_progress(unit, stats, recall):
+    """Where a unit stands: level 1 while a sentence has never been read to the pass mark,
+    level 2 while one has not been recalled, then 3 (the next delivery's level)."""
+    ids = unit["items"]
+    unread = sum(1 for i in ids if item_stage(stats.get(i)) == 0)
+    passed = sum(1 for i in ids if recall.get(i, {}).get("passed"))
+    level = 1 if unread else 2 if passed < len(ids) else 3
+    return {"id": unit["id"], "number": unit["number"], "title": unit["title"], "kind": unit["kind"],
+            "level": level, "recalled": passed, "unread": unread, "total": len(ids)}
+
+
+def _recall_ready(stat, today_iso):
+    """Read to the pass mark on an earlier day: recalling it right after reading would prove nothing."""
+    return item_stage(stat) >= 1 and today_iso not in stat["days"]
+
+
+def plan_next(units, stats, recall, today, review_max=5, interaction_n=3, unit_n=8):
+    """What one press of "继续" holds, in order:
+
+    1. sentences tried from memory on an earlier day and not passed yet (待复习)
+    2. a few interaction expressions: those ready to recall, else new ones to read
+    3. the current unit: its next sentences not passed and not tried today, in order;
+       a sentence never read to the pass mark is read first (kind "new")
+    """
+    today = _day(today)
+    iso = today.isoformat()
+    queue, used = [], set()
+
+    def add(item_id, kind, part):
+        queue.append({"id": item_id, "kind": kind, "part": part})
+        used.add(item_id)
+
+    def open_(i):
+        r = recall.get(i)
+        return not (r and r["passed"])
+
+    tried_before = lambda i: recall.get(i) and any(d < iso for d in recall[i]["days"])
+    tried_today = lambda i: bool(recall.get(i)) and iso in recall[i]["days"]
+
+    # 1. review: oldest try first
+    review = [i for u in units for i in u["items"]
+              if open_(i) and tried_before(i) and not tried_today(i)]
+    review.sort(key=lambda i: recall[i]["last_day"])
+    for i in review[:review_max]:
+        add(i, "recall", "review")
+
+    # 2. interaction expressions
+    inter = next((u for u in units if u["kind"] == "interaction"), None)
+    if inter:
+        n = 0
+        for i in inter["items"]:
+            if n >= interaction_n:
+                break
+            if i not in used and open_(i) and not tried_today(i) and _recall_ready(stats.get(i), iso):
+                add(i, "recall", "interaction"); n += 1
+        for i in inter["items"]:
+            if n >= interaction_n:
+                break
+            s = stats.get(i)
+            if i not in used and item_stage(s) == 0 and not (s and iso in s["days"]):
+                add(i, "new", "interaction"); n += 1
+
+    # 3. the current unit: the first one with a sentence still to do today
+    current = None
+    for u in units:
+        if u["kind"] == "interaction":
+            continue
+        todo = []
+        for i in u["items"]:
+            if i in used or not open_(i) or tried_today(i):
+                continue
+            s = stats.get(i)
+            if item_stage(s) == 0:
+                if not (s and iso in s["days"]):
+                    todo.append((i, "new"))
+            elif _recall_ready(s, iso):
+                todo.append((i, "recall"))
+        if todo:
+            current = u
+            for i, kind in todo[:unit_n]:
+                add(i, kind, "unit")
+            break
+
+    counts = {p: sum(1 for q in queue if q["part"] == p) for p in ("review", "interaction", "unit")}
+    return {
+        "queue": queue,
+        "counts": counts,
+        "unit": unit_progress(current, stats, recall) if current else None,
+        "units": [unit_progress(u, stats, recall) for u in units],
     }
 
 
