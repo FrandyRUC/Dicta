@@ -31,6 +31,9 @@ class Config:
     SECRET_KEY = os.environ.get("SECRET_KEY", "dev-dicta")
     # Markdown file holding the expressions tables (see content/sample.md).
     CONTENT_FILE = _path("CONTENT_FILE", "content/sample.md")
+    # Interaction expressions (a unit of their own, see docs/UNITS.md); skipped if missing.
+    # Kept outside content/, which deployments often replace with their own folder.
+    INTERACTION_FILE = _path("INTERACTION_FILE", "builtin/interaction.md")
     DATABASE = _path("DATABASE", "data/dicta.db")
     AUDIO_DIR = _path("AUDIO_DIR", "data/audio")
     # Optional single password. Leave empty to run without login (local use).

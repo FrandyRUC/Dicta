@@ -22,6 +22,13 @@ _WORD = re.compile(r"[A-Za-z0-9]+(?:['’-][A-Za-z0-9]+)*")
 
 EMPTY = {"", "—", "-", "–"}
 
+# what the "注意点" column can say besides tips: which turn of the dialogue the
+# sentence is, the interviewer's line just before it, and (in the interaction
+# expressions) the situation it is said in; parts are separated by "；"
+_TURN = re.compile(r"(对话|独白|追问|回答)\s*(\d+(?:\.\d+)*)")
+_INTERVIEWER = re.compile(r"面试官[:：]\s*([^；]+?)\s*(?:；|$)")
+_CUE = re.compile(r"情境[:：]\s*([^；]+?)\s*(?:；|$)")
+
 
 def unescape(text):
     return _ESCAPE.sub(r"\1", text)
@@ -104,10 +111,23 @@ def parse_text(text):
             "example": example,
             "priority": "high" if priority == "高" else "medium",
             "top25": False,
+            **note_parts(note),
         })
 
     _mark_top(items, top_phrases)
     return sections, items
+
+
+def note_parts(note):
+    """The turn, interviewer line and situation held in a "注意点" cell."""
+    turn = _TURN.search(note)
+    interviewer = _INTERVIEWER.search(note)
+    cue = _CUE.search(note)
+    return {
+        "turn": f"{turn.group(1)} {turn.group(2)}" if turn else "",
+        "interviewer": interviewer.group(1).strip() if interviewer else "",
+        "cue": cue.group(1).strip() if cue else "",
+    }
 
 
 def _mark_top(items, phrases):

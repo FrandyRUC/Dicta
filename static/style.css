@@ -385,3 +385,31 @@ b.off { color: var(--bad); background: #fde8e1; border-radius: 3px; padding: 0 1
 .assess-table th, .assess-table td { padding: 6px 12px; border-bottom: 1px solid var(--line); text-align: left; font-variant-numeric: tabular-nums; }
 .assess-table th:first-child { font-weight: 500; color: var(--muted); width: 38%; }
 .assess-table th small { display: block; font-weight: 400; color: var(--muted); }
+
+/* ---------- recall (level 2) ---------- */
+.card.recall-mode #expression, .card.recall-mode #stress, .card.recall-mode #sentence,
+.card.recall-mode .zh, .card.recall-mode #next-step, .card.recall-mode #history { display: none; }
+.recall { margin-top: 14px; }
+.recall-where { font-size: 13px; color: var(--muted); }
+.recall-prev { font-size: 18px; line-height: 1.6; color: var(--muted); margin: 14px 0 8px; }
+.recall-prev .cue { color: inherit; font-style: italic; }
+.recall-prev .label { display: block; font-size: 12px; letter-spacing: .04em; margin-bottom: 2px; }
+.recall-asked { display: flex; gap: 10px; align-items: baseline; margin: 6px 0 12px; }
+.asked-text { color: var(--muted); }
+.recall-hints { min-height: 8px; margin: 12px 0; }
+.recall-hints .hint-row { margin: 6px 0; font-size: 17px; }
+.recall-hints .hint-row span { font-size: 12px; color: var(--muted); margin-right: 8px; }
+.recall-answer { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+.recall-sentence { font-size: 22px; line-height: 1.6; margin: 0 0 10px; }
+.recall-sentence mark { background: none; border-bottom: 3px solid; padding: 0 1px; }
+.recall-sentence mark.hit { border-color: var(--good); color: var(--good); }
+.recall-sentence mark.miss { border-color: var(--bad); color: var(--bad); }
+.recall-phrases { font-size: 15px; margin: 6px 0; }
+.recall-phrases .ph { display: inline-block; margin: 2px 12px 2px 0; }
+.recall-zh { color: var(--muted); margin: 6px 0; }
+.recall-ref { font-size: 13px; color: var(--muted); }
+.recall-verdict { font-weight: 600; margin: 0 0 8px; }
+.recall-verdict.pass { color: var(--good); }
+.recall-verdict.again { color: var(--ok); }
+.hero-units { margin: -12px 0 20px; font-size: 14px; color: var(--muted); }
+.card.recall-mode #category { display: none; }

@@ -11,6 +11,8 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setenv("RECORDINGS_DIR", str(tmp_path / "rec"))
     monkeypatch.delenv("DICTA_PASSWORD", raising=False)
     monkeypatch.delenv("AZURE_SPEECH_KEY", raising=False)
+    # the sample content alone, unless a test asks for the interaction expressions
+    monkeypatch.setenv("INTERACTION_FILE", str(tmp_path / "none.md"))
     import config
     import app as app_module
     importlib.reload(config)
@@ -480,3 +482,31 @@ def test_assessment_answers_are_kept_and_measured(client, monkeypatch, tmp_path)
 
     bad = dict(form, question="nope", audio=(io.BytesIO(b"x"), "a.webm", "audio/webm"))
     assert client.post("/api/assessment", data=bad, content_type="multipart/form-data").status_code == 400
+
+
+def test_next_and_recall(client, monkeypatch):
+    """/api/next plans a round of units; a recall try is saved and judged on the server."""
+    import app as app_module
+    from pathlib import Path
+    monkeypatch.setattr(app_module.Config, "INTERACTION_FILE", Path(app_module.__file__).parent / "builtin" / "interaction.md")
+    data = client.get("/api/items").get_json()
+    assert any(i["section"] == 0 for i in data["items"])          # interaction expressions are section 0
+    plan = client.get("/api/next").get_json()
+    # nothing read yet: new interaction expressions and the first unit's sentences, read first
+    assert plan["counts"]["interaction"] == 3 and plan["counts"]["unit"] > 0
+    assert all(q["kind"] == "new" for q in plan["queue"])
+    first_unit = [q for q in plan["queue"] if q["part"] == "unit"]
+    assert first_unit[0]["pos"] == 1 and first_unit[0]["prev"] is None
+    assert first_unit[1]["prev"] == first_unit[0]["id"]
+
+    item = first_unit[0]["id"]
+    ok = client.post("/api/recall-attempts", json={"item_id": item, "hint": 2, "try_no": 1, "hits": 1,
+                                                    "total": 1, "matched": True, "heard": "x", "pron": 80})
+    assert ok.get_json() == {"ok": True, "passed": True}
+    hinted = client.post("/api/recall-attempts", json={"item_id": item, "hint": 3, "try_no": 1, "hits": 1,
+                                                        "total": 1, "matched": True})
+    assert hinted.get_json()["passed"] is False
+    assert client.post("/api/recall-attempts", json={"item_id": item, "hint": 5}).status_code == 400
+    assert client.post("/api/recall-attempts", json={"item_id": "nope"}).status_code == 400
+    units = {u["id"]: u for u in client.get("/api/next").get_json()["units"]}
+    assert units["s1"]["recalled"] == 1
