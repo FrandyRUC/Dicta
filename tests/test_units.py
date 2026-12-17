@@ -1,9 +1,9 @@
 """Exchange units and recall (docs/UNITS.md)."""
 from datetime import date
 
-from db import plan_next, recall_from_rows, recall_passed, stats_from_rows, unit_progress
+from db import Recall, plan_next, recall_from_rows, recall_passed, stats_from_rows, unit_progress
 from parser import note_parts, parse_file
-from units import build_units, clean_phrase, half_sentence, keywords, phrases_of, recall_view
+from units import build_units, cards_of, clean_phrase, half_sentence, keywords, phrases_of, recall_view
 
 D = date(2026, 12, 16)
 
@@ -56,8 +56,10 @@ def rows(*attempts):
     return [{"item_id": i, "day": d, "created_at": d + "T10:00:00", "score": s} for i, d, s in attempts]
 
 
-def recall_rows(*tries):
-    return recall_from_rows([{"item_id": i, "day": d, "passed": p} for i, d, p in tries])
+def recall_rows(*tries, ncards=None):
+    """tries: (item_id, day, passed) for the whole sentence, or (item_id, day, passed, card)."""
+    rows = [{"item_id": t[0], "day": t[1], "passed": t[2], "card": t[3] if len(t) > 3 else None} for t in tries]
+    return Recall(recall_from_rows(rows), ncards or {})
 
 
 UNITS = [
@@ -101,7 +103,7 @@ def test_plan_moves_to_the_next_unit_and_skips_today():
 
 def test_read_today_is_not_recalled_today():
     stats = stats_from_rows(rows(("a1", "2026-12-16", 90)), 80)
-    plan = plan_next(UNITS[:1], stats, {}, D)
+    plan = plan_next(UNITS[:1], stats, Recall({}, {}), D)
     # read to the pass mark today: recalling it straight away would prove nothing
     assert [x["id"] for x in plan["queue"]] == ["a2", "a3"]
     assert all(x["kind"] == "new" for x in plan["queue"])
@@ -115,3 +117,35 @@ def test_interaction_file_parses(tmp_path):
     assert all(phrases_of(i) for i in items), [i["example"] for i in items if not phrases_of(i)]
     units = build_units([{"number": 1, "title": "x"}], items)
     assert len(units) == 1 and len(units[0]["items"]) == 24
+
+
+def test_long_sentences_become_cards():
+    it = item("a", "Before jumping into the architecture, I'd like to clarify the requirements and understand "
+                   "the business context, so let me start with a few clarifying questions.",
+              "clarify the requirements; Let me start with a few clarifying questions")
+    assert [c["text"] for c in cards_of(it)] == [
+        "I'd like to clarify the requirements and understand the business context.",
+        "Let me start with a few clarifying questions.",
+    ]
+    q = item("b", "Are we designing this from scratch, or is there an existing model I can use to establish a baseline?",
+             "Are we designing this from scratch?; establish a baseline")
+    assert [c["text"] for c in cards_of(q)] == ["Are we designing this from scratch?",
+                                                "Is there an existing model I can use to establish a baseline?"]
+    # two phrases in one clause share a card; a short sentence stays whole
+    same = item("c", "We run inference in batches on GPUs to improve throughput, which keeps the cost per request low.",
+                "run inference in batches; throughput")
+    assert cards_of(same) == [{"text": "We run inference in batches on GPUs to improve throughput.",
+                               "phrases": ["run inference in batches", "throughput"]}]
+    short = item("d", "Let me rephrase that more clearly.", "Let me rephrase that")
+    assert cards_of(short) == [{"text": "Let me rephrase that more clearly.", "phrases": ["Let me rephrase that"]}]
+
+
+def test_cards_are_planned_and_passed_one_by_one():
+    rec = recall_rows(("a1", "2026-12-15", 1, 0), ("a1", "2026-12-15", 0, 1), ncards={"a1": 2})
+    assert not rec.item_passed("a1")
+    plan = plan_next(UNITS[:1], READ, rec, D)
+    assert [(q["id"], q["card"], q["part"]) for q in plan["queue"]] == [
+        ("a1", 1, "review"), ("a2", 0, "unit"), ("a3", 0, "unit")]
+    # a pass saved before sentences were split stands for every card
+    old = recall_rows(("a1", "2026-12-15", 1), ncards={"a1": 2})
+    assert old.item_passed("a1")

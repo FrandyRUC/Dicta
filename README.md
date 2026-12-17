@@ -80,6 +80,7 @@ AZURE_SPEECH_REGION=westus2
 | `STT_PROVIDER` | `auto` | `auto` scores from OpenAI speech-to-text when `OPENAI_API_KEY` is set; `browser` keeps the browser's recogniser only |
 | `OPENAI_STT_MODEL` | `gpt-transcribe` | Speech-to-text model used for scoring |
 | `OPENAI_TEXT_MODEL` | `gpt-6-luna` | Translates each example sentence into Chinese, once (Responses API) |
+| `OPENAI_JUDGE_MODEL` | same as `OPENAI_TEXT_MODEL` | Judges a recall answer: meaning score, corrected version, tips (docs/UNITS.md) |
 | `TTS_PROVIDER` | `auto` | `auto`, `azure`, `openai` or `browser` |
 | `AUDIO_DIR` | `data/audio` | Cache of generated readings |
 | `PASS_SCORE` | `80` | A recording at or above this passes (`MASTERY_SCORE` still works) |
