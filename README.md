@@ -21,6 +21,7 @@ sentences you can now say smoothly.
 - **Expression bank from Markdown**: reads your own notes (see `content/sample.md` for the format) and picks up edits when the file changes
 - **Natural model reading**: Azure or OpenAI neural voices, generated once per sentence and cached; click a word, or rest the pointer on it, to hear it alone; toggle slow speed. Without either key it falls back to the browser's voice
 - **Scoring**: with Azure Speech (see below), Azure pronunciation assessment against the sentence: overall score, accuracy per sound (the sounds to watch are marked in the correct IPA), fluency (pace and where you paused), completeness, and intonation/rhythm (unexpected or missing pauses, flat intonation). Without Azure, an OpenAI or browser transcript decides which words were said; words heard as a similar-sounding word count as near misses, judged by dictionary phones, passing at 80
+- **Talk about a slide (level 3)**: after the recall cards, two cards from your own slide deck. The slide and the part to talk about are shown, recording starts by itself, and you talk for about 30 seconds in English. The AI judge says which of the card's three key points came across and gives at most two suggestions, in a content column and a language column. Not passed: once more with the points in view (practice). Stuck: H, or 10 seconds of silence, shows the points. Cards live in your content folder (see below), not in this repository
 - **Free practice**: any section from the progress page or the map; finishing a section offers the next one
 - **Problem-word drill**: words marked wrong in sentences are listed on the progress page; click one to drill words on their own (hear it, see its IPA, say it, two correct in a row clears it). Clicking any word in a sentence also shows its IPA. IPA comes from the CMU Pronouncing Dictionary (bundled in `vendor/cmudict`); words it lacks, like model names, are asked of the OpenAI model once. Cleared words leave the list until they go wrong in a sentence again. Small function words are left out, since missing them is usually the recogniser, not you
 - **Keyboard**: Enter start / carry on, Space play/pause, R record/stop (or hold R, or the record button, while speaking and let go to score at once), P replay mine, T Chinese, E read the expression, S slow, A automatic mode on/off, ← → move, Esc stop
@@ -69,6 +70,7 @@ AZURE_SPEECH_REGION=westus2
 | Variable | Default | Description |
 |---|---|---|
 | `CONTENT_FILE` | `content/sample.md` | Markdown file holding the expression tables |
+| `CARDS_DIR` | `content/cards` | Level 3 cards: `cards.md` and `slides/NN.png`; level 3 is off when the folder is missing |
 | `DATABASE` | `data/dicta.db` | SQLite file for practice records |
 | `DICTA_PASSWORD` | empty | Single password; empty means no login |
 | `SECRET_KEY` | `dev-dicta` | Session signing key; set it when a password is used |
@@ -98,6 +100,21 @@ If one clip sounds wrong, regenerate it:
 ```bash
 python tts.py forward --fresh
 ```
+
+## Level 3 cards
+
+Put the cards in a `cards/` folder inside your content folder:
+
+```
+cards/
+  cards.md        one "## <id> <title>" heading per card, with 幻灯片, 讲哪部分 and three 要点
+  slides/03.png   one image per slide
+```
+
+With Docker, that is `$CONTENT_DIR/cards/`, which the container already sees as
+`/app/content/cards`. Practice records are kept by card id, so editing the key
+points keeps them. A card with a missing image or without exactly three points is
+skipped; the server log says which.
 
 ## Docker
 

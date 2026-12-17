@@ -98,6 +98,34 @@ CREATE TABLE IF NOT EXISTS recall_attempts (
     expression REAL,             -- and how natural and correct the English was (for reference)
     corrected TEXT               -- the judge's corrected version of what was said
 );
+-- levels 3 and 4 (see docs/UNITS.md, part 3): talking about a slide card, a full answer
+CREATE TABLE IF NOT EXISTS answer_attempts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,          -- talk (level 3) | answer (level 4)
+    ref TEXT NOT NULL,           -- the card's id, or the question's
+    created_at TEXT NOT NULL,
+    day TEXT NOT NULL,
+    try_no INTEGER NOT NULL,     -- 1, or 2 for saying it again after the feedback
+    hint INTEGER NOT NULL DEFAULT 0,   -- the key points (or a hint) were looked at first
+    listens INTEGER,             -- level 4: times the question was played
+    text_shown INTEGER,          -- level 4: the question's text was shown
+    answer_s REAL,               -- from the start of the recording to its end
+    speech_s REAL,               -- first to last sound of speech
+    pauses INTEGER,
+    long_pauses INTEGER,
+    longest_pause_s REAL,
+    words INTEGER,
+    completed INTEGER NOT NULL DEFAULT 0,   -- spoke long enough, did not give up
+    transcript TEXT,
+    filename TEXT,
+    mime TEXT,
+    points TEXT,                 -- JSON [1, 0, 1]: each key point covered or not
+    content_ok INTEGER,          -- the content passed (points, or the core of the question)
+    verdict TEXT,                -- the judge's whole reply, JSON
+    passed INTEGER,              -- NULL when it could not be judged
+    judge_ms INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_answer_ref ON answer_attempts(kind, ref);
 CREATE TABLE IF NOT EXISTS recordings (
     item_id TEXT NOT NULL,
     kind TEXT NOT NULL,          -- first | latest
@@ -217,6 +245,30 @@ class Store:
             rows = conn.execute(
                 "SELECT item_id, day, passed, card FROM recall_attempts ORDER BY id").fetchall()
         return recall_from_rows(rows)
+
+    # ---------- levels 3 and 4 ----------
+
+    _ANSWER_FIELDS = ("kind", "ref", "try_no", "hint", "listens", "text_shown", "answer_s", "speech_s",
+                      "pauses", "long_pauses", "longest_pause_s", "words", "completed", "transcript",
+                      "filename", "mime", "points", "content_ok", "verdict", "passed", "judge_ms")
+
+    def add_answer(self, **fields):
+        now = self.now()
+        cols = [f for f in self._ANSWER_FIELDS if f in fields]
+        with self._conn() as conn:
+            cur = conn.execute(
+                f"INSERT INTO answer_attempts (created_at, day, {', '.join(cols)}) "
+                f"VALUES (?, ?, {', '.join('?' for _ in cols)})",
+                (now.isoformat(timespec="seconds"), now.date().isoformat(), *[fields[c] for c in cols]))
+            return cur.lastrowid
+
+    def answer_rows(self, kind=None):
+        with self._conn() as conn:
+            q = "SELECT * FROM answer_attempts" + (" WHERE kind = ?" if kind else "") + " ORDER BY id"
+            return [dict(r) for r in conn.execute(q, (kind,) if kind else ())]
+
+    def answer_stats(self, kind):
+        return answer_from_rows(self.answer_rows(kind))
 
     # ---------- attempts ----------
 
@@ -879,3 +931,47 @@ def trend(stats, daily, today, days=30, usage=None):
         out.append({"day": iso, "smooth": k, "attempts": n, "avg": round(avg) if avg is not None else None,
                     "active_s": u.get("active_s", 0), "speech_s": u.get("speech_s", 0)})
     return out
+
+
+# ---------- levels 3 and 4 (see docs/UNITS.md, part 3) ----------
+
+def answer_from_rows(rows):
+    """{ref: {"passed", "days", "last_day", "tries"}} of one kind. A try that could not
+    be judged (passed NULL) counts as practice: it is not a fail, so it does not make
+    the card due for review on its own."""
+    out = {}
+    for r in rows:
+        s = out.setdefault(r["ref"], {"passed": False, "days": set(), "judged_days": set(), "last_day": None, "tries": 0})
+        s["days"].add(r["day"])
+        s["tries"] += 1
+        s["last_day"] = r["day"]
+        if r["passed"] is not None:
+            s["judged_days"].add(r["day"])
+        if r["passed"]:
+            s["passed"] = True
+    return out
+
+
+def answer_passed(try_no, hint, judged_ok, speech_s, min_speech_s):
+    """A pass: the first try, nothing looked at, long enough, and the content judged good."""
+    return bool(judged_ok) and try_no == 1 and not hint and (speech_s or 0) >= min_speech_s
+
+
+def plan_talk(cards, stats, today, n=2):
+    """The slide cards for one press of "继续": not passed and not tried today; those
+    tried and judged on an earlier day first (oldest first), then new ones in deck order."""
+    iso = _day(today).isoformat()
+    open_ = [c for c in cards if not (stats.get(c["id"]) or {}).get("passed")
+             and iso not in (stats.get(c["id"]) or {}).get("days", set())]
+    review = [c for c in open_ if any(d < iso for d in (stats.get(c["id"]) or {}).get("judged_days", set()))]
+    review.sort(key=lambda c: stats[c["id"]]["last_day"])
+    rest = [c for c in open_ if c not in review]
+    picked = [(c, "review") for c in review[:n]]
+    picked += [(c, "new") for c in rest[: n - len(picked)]]
+    return picked
+
+
+def talk_progress(cards, stats):
+    ids = {c["id"] for c in cards}
+    return {"passed": sum(1 for i in ids if (stats.get(i) or {}).get("passed")),
+            "tried": sum(1 for i in ids if i in stats), "total": len(ids)}

@@ -34,6 +34,9 @@ class Config:
     # Interaction expressions (a unit of their own, see docs/UNITS.md); skipped if missing.
     # Kept outside content/, which deployments often replace with their own folder.
     INTERACTION_FILE = _path("INTERACTION_FILE", "builtin/interaction.md")
+    # Level 3 cards (docs/UNITS.md, section 17): cards.md and slides/ from the private content
+    # folder; level 3 is off when the folder is missing.
+    CARDS_DIR = _path("CARDS_DIR", "content/cards")
     DATABASE = _path("DATABASE", "data/dicta.db")
     AUDIO_DIR = _path("AUDIO_DIR", "data/audio")
     # Optional single password. Leave empty to run without login (local use).

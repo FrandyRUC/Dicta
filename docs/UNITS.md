@@ -420,3 +420,11 @@
 | bq-10 | Tell me about a time you helped a teammate grow. |
 | bq-11 | Tell me about a time you had to change direction in the middle of a project. |
 | bq-12 | Why are you looking for a new role, and why this one? |
+
+### 28. 第 3 关实现时的调整（2026-12-17）
+
+- 页面上的脚本共用全局函数，`speechStats` 留在 `assess.js` 里直接用，没有搬家。
+- 第 3 关的语言栏最下面一行参考，先用说了多久、每分钟多少词、2 秒以上的停顿次数，没接 Azure 的无参考评测。真要发音分，练过几次再加。
+- 第 3 关的“继续”：有回忆卡的时候，讲卡片排在回忆卡之后、问题词之前；当天只剩讲卡片时，直接进讲卡片，讲完也算当天练过。
+- 有反馈的时候幻灯片缩小，让反馈留在屏幕上。
+- 一个卡片编号写错、图片找不到或者要点不是三条，只跳过这一张，服务器日志里写明是哪一张。
