@@ -252,7 +252,7 @@ def api_recall_attempt():
     try:
         hint, try_no = int(data.get("hint", 1)), int(data.get("try_no", 1))
         hits, total = int(data.get("hits", 0)), int(data.get("total", 0))
-        if not (1 <= hint <= 4 and try_no in (1, 2) and 0 <= hits <= total <= 200):
+        if not (1 <= hint <= 3 and try_no in (1, 2) and 0 <= hits <= total <= 200):
             raise ValueError
         pron, fluency = _number(data.get("pron")), _number(data.get("fluency"))
     except (TypeError, ValueError):

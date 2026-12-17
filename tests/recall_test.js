@@ -38,6 +38,7 @@ assert.strictEqual(r.recallPassed(2, 1, true), true);
 assert.strictEqual(r.recallPassed(3, 1, true), false);
 assert.strictEqual(r.recallPassed(1, 2, true), false);
 assert.strictEqual(r.recallPassed(1, 1, false), false);
-assert.deepStrictEqual([0, 4999, 5000, 10000, 15000, 60000].map((ms) => r.hintForSilence(ms)), [1, 1, 2, 3, 4, 4]);
+assert.deepStrictEqual([0, 7999, 8000, 13999, 14000, 60000].map((ms) => r.hintForSilence(ms)), [1, 1, 2, 2, 3, 3]);
+assert.strictEqual(r.RECALL_MAX_HINT, 3);
 
 console.log("recall ok");

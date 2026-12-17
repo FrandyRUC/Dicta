@@ -413,3 +413,8 @@ b.off { color: var(--bad); background: #fde8e1; border-radius: 3px; padding: 0 1
 .recall-verdict.again { color: var(--ok); }
 .hero-units { margin: -12px 0 20px; font-size: 14px; color: var(--muted); }
 .card.recall-mode #category { display: none; }
+.recall-prev .prev-zh { display: block; font-size: 14px; margin-top: 4px; }
+.recall-prev .prev-zh:empty { display: none; }
+.recall-prompt { margin: 18px 0 6px; padding: 14px 16px; background: var(--accent-soft); border-radius: 12px; }
+.recall-prompt .label { display: block; font-size: 12px; color: var(--muted); letter-spacing: .04em; margin-bottom: 4px; }
+.recall-prompt-zh { font-size: 22px; line-height: 1.55; margin: 0; color: var(--ink); }

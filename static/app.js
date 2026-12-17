@@ -651,7 +651,7 @@ function renderUnitsHome(n) {
   btn.textContent = "继续";
   btn.dataset.action = "units";
   $("hero-hint").hidden = false;
-  $("hero-hint").textContent = "回车开始 · 回忆时不显示原句，凭记忆说出来；大约 5 秒没开口会自动给提示，也可以按 H";
+  $("hero-hint").textContent = "回车开始 · 回忆时屏幕上给中文意思，你用英文说出来；卡住了会给英文关键词，也可以按 H";
   const design = n.units.filter((x) => x.kind === "design");
   const inter = n.units.find((x) => x.kind === "interaction");
   const sum = (arr, k) => arr.reduce((a, x) => a + x[k], 0);
@@ -971,7 +971,9 @@ function renderRecall() {
   if (item.cue) {
     $("recall-prev").innerHTML = `<span class="label">情境</span><span class="cue">${escapeHtml(item.cue)}</span>`;
   } else if (prev) {
-    $("recall-prev").innerHTML = `<span class="label">上一句</span>${escapeHtml(prev.example)}`;
+    // the sentence before, with its Chinese: where the conversation is
+    $("recall-prev").innerHTML = `<span class="label">上一句</span>${escapeHtml(prev.example)}<span class="prev-zh" id="prev-zh"></span>`;
+    loadZh(prev).then((zh) => { const el = $("prev-zh"); if (zh && el && state.recall === R) el.textContent = zh; });
   } else {
     $("recall-prev").innerHTML = `<span class="label">这一节的第一句</span>${escapeHtml(item.section_title.split(" — ")[1] || item.section_title)}`;
   }
@@ -980,23 +982,30 @@ function renderRecall() {
   $("asked-text").textContent = item.interviewer || "";
   $("recall-answer").hidden = true;
   $("btn-hint").hidden = false;
+  // what to say, in Chinese: the question this card asks (the hints are English)
+  $("recall-prompt-zh").textContent = item.meaning || "";
+  $("recall-prompt-label").textContent = "要说的意思";
+  loadZh(item).then((zh) => { if (zh && state.recall === R) $("recall-prompt-zh").textContent = zh; });
+  $("combo").hidden = true;
   renderHints();
+  // the next card's Chinese, so it is there when it comes up
+  const s = state.session, nq = s && s.queue[s.pos + 1];
+  const nextItem = nq && state.byId.get(nq.id);
+  if (nq && nq.kind === "recall" && nextItem) loadZh(nextItem);
 }
 
 function renderHints() {
   const R = state.recall, item = R.item, rows = [];
   if (R.hint >= 2 && item.keywords.length) rows.push(["关键词", escapeHtml(item.keywords.join(" · "))]);
   if (R.hint >= 3) rows.push(["前半句", escapeHtml(item.half)]);
-  if (R.hint >= 4) rows.push(["中文", `<span id="hint-zh">${escapeHtml(item.meaning || "")}</span>`]);
   $("recall-hints").innerHTML = rows.map(([k, v]) => `<div class="hint-row"><span>${k}</span>${v}</div>`).join("");
-  $("btn-hint").hidden = R.hint >= 4 || R.revealed;
-  if (R.hint >= 4) loadZh(item).then((zh) => { const el = $("hint-zh"); if (zh && el && state.recall === R) el.textContent = zh; });
+  $("btn-hint").hidden = R.hint >= RECALL_MAX_HINT || R.revealed;
 }
 
 function showHint(level) {
   const R = state.recall;
   if (!recallActive() || R.revealed || level <= R.hint) return;
-  R.hint = Math.min(4, level);
+  R.hint = Math.min(RECALL_MAX_HINT, level);
   renderHints();
 }
 
@@ -1029,8 +1038,8 @@ function revealRecall(v, r, passed) {
   $("recall-phrases").innerHTML = item.mode === "phrases"
     ? "这句要学的：" + item.phrases.map((p, i) => `<span class="ph">${v.phraseHits[i] ? "✓" : "✗"} ${escapeHtml(p)}</span>`).join("")
     : `这句按整句判断：说到了 ${v.hits} / ${v.total} 个关键词`;
-  $("recall-zh").textContent = item.meaning ? `要学的意思：${item.meaning}` : "";
-  loadZh(item).then((zh) => { if (zh && state.recall === R) $("recall-zh").textContent = zh; });
+  // the sentence's Chinese was the prompt; here the meaning of what there is to learn
+  $("recall-zh").textContent = item.meaning && item.mode === "phrases" ? `要学的意思：${item.meaning}` : "";
   const ref = [];
   if (r.pron !== null && r.pron !== undefined) ref.push(`发音参考 ${r.pron}`);
   if (r.fluency !== null && r.fluency !== undefined) ref.push(`流利度 ${r.fluency}`);
@@ -1455,7 +1464,7 @@ async function startRecording() {
   state.recording = rec;
   state.starting = false;
   setRecordButton(true);
-  setAutoState(state.holdToTalk ? HOLD_PROMPT : rec.recall ? "🎙 凭记忆说出这句，卡住了会给提示" : state.auto ? recPrompt() : "🎙 录音中，按 R 结束", "rec");
+  setAutoState(state.holdToTalk ? HOLD_PROMPT : rec.recall ? "🎙 用英文说出上面的意思，卡住了会给提示" : state.auto ? recPrompt() : "🎙 录音中，按 R 结束", "rec");
   watchLevel(rec);
   if (hold.releasedEarly) { hold.releasedEarly = false; stopRecording(); }
 }
@@ -1499,7 +1508,7 @@ function watchLevel(rec) {
     const now = performance.now();
     const r = vad.step(rms, now);
     if (r.spoke) rec.vadSpoke = true;
-    if (rec.recall && !r.spoke) showHint(hintForSilence(r.elapsed));
+    if (rec.recall && !r.spoke) showHint(hintForSilence(r.elapsed));     // 8 s keywords, 14 s half
     if (r.loud) { if (!rec.firstVoice) rec.firstVoice = now; rec.lastVoice = now; }
     $("level-bar").style.width = `${Math.min(100, rms * 600)}%`;
     $("level").classList.toggle("voice", !!r.loud);
@@ -1509,7 +1518,7 @@ function watchLevel(rec) {
       // tell the user a pause is being timed, so carrying on keeps it going
       const msg = r.stopsIn !== null
         ? `停顿中… ${(r.stopsIn / 1000).toFixed(1)} 秒后结束，接着说就不会停`
-        : rec.recall ? "🎙 凭记忆说出这句，卡住了会给提示" : recPrompt();
+        : rec.recall ? "🎙 用英文说出上面的意思，卡住了会给提示" : recPrompt();
       if (msg !== shown) { setAutoState(msg, "rec"); shown = msg; }
     }
     requestAnimationFrame(tick);
