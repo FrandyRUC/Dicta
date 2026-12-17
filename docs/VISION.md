@@ -108,7 +108,7 @@ These are descriptions of the learning experience, not separate application mode
 
 The detailed rules and pass criteria are defined in `docs/UNITS.md`, which is the authoritative specification for the five levels.
 
-**Update (December 17, 2026):** A full three-part session (quick questions, a long answer, follow-ups; 10–15 minutes) is used as a test. Daily practice is a single-question loop: answer, get at most two pieces of feedback, repair, answer again, then retest cold a few days later. Levels 1–2 become repair tools inside that loop rather than gates that must be passed first. See `docs/UNITS.md` Part 4.
+**Update (December 17, 2026):** A full three-part session (quick questions, a long answer, follow-ups; 10–15 minutes) is used as a test. It runs weekly and replaces the monthly assessment. Daily practice is a single-question loop: answer, get at most two pieces of feedback, repair, answer again, then retest cold a few days later. Levels 1–2 become repair tools inside that loop rather than gates that must be passed first. See `docs/UNITS.md` Part 4.
 
 ### Level 1 — Shadowing
 
