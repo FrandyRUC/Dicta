@@ -84,7 +84,7 @@ CREATE TABLE IF NOT EXISTS recall_attempts (
     item_id TEXT NOT NULL,
     created_at TEXT NOT NULL,
     day TEXT NOT NULL,
-    hint INTEGER NOT NULL,       -- highest rung of the hint ladder shown: 1 none … 4 Chinese
+    hint INTEGER NOT NULL,       -- highest rung of the hint ladder shown: 1 the Chinese only, 2 keywords, 3 first half (4 Chinese: early rows)
     try_no INTEGER NOT NULL,     -- 1, or 2 after seeing the original
     hits INTEGER NOT NULL,       -- phrases (or content words) said
     total INTEGER NOT NULL,

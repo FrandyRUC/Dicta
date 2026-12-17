@@ -107,11 +107,17 @@ function recallPassed(hint, tryNo, matched) {
   return !!matched && tryNo === 1 && hint <= 2;
 }
 
-/* Hint rung from how long nothing was said: 5 s per rung, at most 4. */
-function hintForSilence(ms, stepMs = 5000) {
-  return Math.min(4, 1 + Math.floor(ms / stepMs));
+/* The hint ladder in recall: 1 the Chinese only (always shown, it is the
+   question), 2 English keywords, 3 the first half of the sentence. */
+const RECALL_MAX_HINT = 3;
+
+/* Hint rung from how long nothing was said: reading the Chinese takes a few
+   seconds, so keywords come at 8 s and the first half at 14 s. */
+function hintForSilence(ms) {
+  if (ms < 8000) return 1;
+  return ms < 14000 ? 2 : 3;
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { recallTokens, recallStem, phraseHit, recallVerdict, recallPassed, hintForSilence };
+  module.exports = { recallTokens, recallStem, phraseHit, recallVerdict, recallPassed, hintForSilence, RECALL_MAX_HINT };
 }
