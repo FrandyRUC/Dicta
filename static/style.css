@@ -458,3 +458,10 @@ b.off { color: var(--bad); background: #fde8e1; border-radius: 3px; padding: 0 1
 .talk-actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 12px; }
 @media (max-width: 720px) { .talk-cols { grid-template-columns: 1fr; } }
 .talk-card.judged .talk-slide { max-height: 220px; width: auto; max-width: 100%; }
+
+/* countdown before recording: time to read the prompt */
+.recall-prompt { position: relative; }
+.countdown { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: 50%;
+  background: var(--accent); color: #fff; font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.recall-prompt .countdown { position: absolute; top: 12px; right: 14px; }
+.talk-focus-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
