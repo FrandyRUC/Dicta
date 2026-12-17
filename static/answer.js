@@ -410,3 +410,470 @@ function wireTalk() {
 }
 
 if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded", wireTalk);
+
+
+/* ---------- level 4: one full answer, as a single-question loop (docs/UNITS.md, parts 3 and 4) ----------
+   The question is played, not shown; recording starts when it ends. Before the first
+   word: Space plays it again (the recording so far is dropped), T shows its text, H a
+   hint (then the answer is practice). A long pause ends the answer (longer before 60 s,
+   which is usually thinking); Enter ends it too.
+
+   The loop: answer → the content in one sentence and at most two marks on the English,
+   each with the better version to listen to and say once → answer the same question
+   again (only the marks are checked; the first answer's length is the one to beat) →
+   back in a few days, cold (the server schedules it). A retest also checks the marks
+   from last time. One question per press of "继续"; S skips to the next one offered. */
+
+const ANS = {
+  minSpeechS: 60,
+  vad: {
+    expectedMs: 86000,     // "early" (a long pause is thinking) until about 60 s in
+    silenceMs: 5000,
+    earlySilenceMs: 8000,
+    noSpeechMs: 45000,     // the longest wait before the first word
+    maxMs: 180000,
+  },
+};
+
+const ans = {
+  list: [], i: 0, q: null, tryNo: 1, hint: 0, listens: 0, textShown: 0, rec: null, phase: "idle",
+  first: null, results: [], resolve: null, gen: 0,
+};
+
+/* Answer one of the questions offered; resolves when done or left. */
+function runAnswers(list) {
+  return new Promise((resolve) => {
+    Object.assign(ans, { list, i: 0, results: [], resolve });
+    switchView("answer");
+    showAnswerQuestion();
+  });
+}
+
+function ansStatus(text, cls = "") {
+  const el = $("ans-status");
+  el.textContent = text;
+  el.className = "auto-state talk-status" + (cls ? " " + cls : "");
+}
+
+function ansButtons({ main = "", replay = false, text = false, hint = false, skip = false }) {
+  const b = $("btn-ans-main");
+  b.innerHTML = main;
+  b.hidden = !main;
+  $("btn-ans-replay").hidden = !replay;
+  $("btn-ans-text").hidden = !text || ans.textShown;
+  $("btn-ans-hint").hidden = !hint || ans.hint;
+  $("btn-ans-skip").hidden = !skip || ans.i + 1 >= ans.list.length;
+}
+
+const ANS_KIND = { behavioural: "行为面试题", design: "系统设计题" };
+
+function showAnswerQuestion() {
+  const q = ans.list[ans.i];
+  ans.gen++;
+  Object.assign(ans, { q, tryNo: 1, hint: 0, listens: 0, textShown: 0, first: null, phase: "listen" });
+  const part = q.part === "retest" ? " · 复测（这道题以前答过，什么都不看再答一次）" : "";
+  $("ans-where").textContent = `第 4 关 · 完整回答 · ${ANS_KIND[q.kind] || ""} ${q.id}${part}`;
+  showAnswerText(false);
+  $("ans-hint").hidden = true;
+  $("ans-hint").innerHTML = q.hint.map((h) => `<li>${escapeHtml(h)}</li>`).join("");
+  $("ans-feedback").hidden = true;
+  $("ans-feedback").innerHTML = "";
+  $("ans-meter").hidden = true;
+  playQuestion();
+}
+
+function showAnswerText(on) {
+  const el = $("ans-question");
+  el.textContent = on ? ans.q.text : "题目只放声音，像真实面试一样听。实在没听懂按 T 看文字";
+  el.classList.toggle("hidden-text", !on);
+}
+
+/* Play the question, then record. A recording before the first word is dropped. */
+async function playQuestion() {
+  if (state.view !== "answer") return;
+  const gen = ++ans.gen;
+  if (ans.rec) closeAnsRec(ans.rec);
+  ans.phase = "listen";
+  ans.listens++;
+  ansButtons({});
+  ansStatus("🔊 听题…", "listen");
+  const r = await speak(ans.q.text, "sentence");
+  if (gen !== ans.gen || state.view !== "answer") return;
+  if (r === "failed") toast("题目没放出来，按 T 看文字也行", 3000);
+  startAnsRecording();
+}
+
+async function startAnsRecording() {
+  if (ans.rec || state.view !== "answer") return;
+  const gen = ans.gen;
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+  } catch (e) {
+    toast("拿不到麦克风权限：" + e.message, 4000);
+    ansStatus("拿不到麦克风，检查浏览器权限后按回车再试", "idle");
+    ans.phase = "look";
+    ansButtons({ main: "开始答 <kbd>⏎</kbd>", replay: true, text: true });
+    return;
+  }
+  if (gen !== ans.gen || state.view !== "answer") { stream.getTracks().forEach((t) => t.stop()); return; }
+  const rec = {
+    stream, chunks: [], pcm: [], pieceTexts: [], pieces: 0, gen,
+    chunked: state.stt === "openai", segmenter: createSegmenter(), started: 0, firstVoice: 0, lastVoice: 0,
+  };
+  ans.rec = rec;
+  ans.phase = "rec";
+  fx.recStart();
+  await sleep(160);
+  rec.recorder = new MediaRecorder(stream);
+  rec.recorder.ondataavailable = (e) => { if (e.data.size) rec.chunks.push(e.data); };
+  rec.stopped = new Promise((resolve) => { rec.recorder.onstop = resolve; });
+  rec.recorder.start();
+  rec.started = performance.now();
+  const redo = ans.tryNo === 2;
+  ansButtons({ main: "答完了 <kbd>⏎</kbd>", replay: !redo, text: !redo, hint: !redo, skip: !redo });
+  ansStatus(redo ? "🎙 再答一遍，把刚才那两处改过来" : "🎙 用英文回答，1–2 分钟。想一会儿再开口也正常", "rec");
+  $("ans-meter").hidden = false;
+  watchAnsLevel(rec);
+}
+
+function watchAnsLevel(rec) {
+  let ctx;
+  try { ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch { return; }
+  rec.ctx = ctx;
+  const an = ctx.createAnalyser();
+  an.fftSize = 1024;
+  const source = ctx.createMediaStreamSource(rec.stream);
+  source.connect(an);
+  if (rec.chunked) {
+    const proc = ctx.createScriptProcessor(2048, 1, 1);
+    const mute = ctx.createGain();
+    mute.gain.value = 0;
+    const toPcm = makeResampler(ctx.sampleRate);
+    proc.onaudioprocess = (e) => {
+      if (ans.rec !== rec) return;
+      const pcm = toPcm(e.inputBuffer.getChannelData(0));
+      if (pcm.length) rec.pcm.push(pcm);
+    };
+    source.connect(proc);
+    proc.connect(mute);
+    mute.connect(ctx.destination);
+  }
+  const vad = createVad(ANS.vad);
+  const buf = new Float32Array(an.fftSize);
+  let lastActive = 0;
+  const target = ans.tryNo === 2 && ans.first && ans.first.speech_s ? ans.first.speech_s : 0;
+  const tick = () => {
+    if (ans.rec !== rec) return;
+    an.getFloatTimeDomainData(buf);
+    let sum = 0;
+    for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+    const rms = Math.sqrt(sum / buf.length);
+    const now = performance.now();
+    const r = vad.step(rms, now);
+    if (r.loud) {
+      if (!rec.firstVoice) {
+        rec.firstVoice = now;
+        // once speaking: no replay (it would be recorded), no skipping
+        $("btn-ans-replay").hidden = true;
+        $("btn-ans-skip").hidden = true;
+      }
+      rec.lastVoice = now;
+    }
+    if (rec.chunked && rec.segmenter.step(!!r.loud, now) === "cut") sendAnsPiece(rec);
+    if (now - lastActive > 2000 && typeof markActive === "function") { markActive(); lastActive = now; }
+    $("ans-level").style.width = `${Math.min(100, rms * 600)}%`;
+    const spoken = rec.firstVoice ? (rec.lastVoice - rec.firstVoice) / 1000 : 0;
+    let clock = "等你开口…";
+    if (rec.firstVoice) {
+      clock = `已经说了 ${Math.round(spoken)} 秒`;
+      if (target) clock += `（第一遍 ${Math.round(target)} 秒，不比它长就好）`;
+      else clock += spoken >= ANS.minSpeechS ? " ✓" : `（说够 ${ANS.minSpeechS} 秒）`;
+    }
+    $("ans-clock").textContent = clock;
+    if (r.action === "nospeech") { rec.noSpeech = true; stopAnsRecording(); return; }
+    if (r.action === "stop") { stopAnsRecording(); return; }
+    if (r.stopsIn !== null) ansStatus(`停顿中… ${(r.stopsIn / 1000).toFixed(1)} 秒后结束，接着说就不会停`, "rec");
+    else if (r.spoke) ansStatus("🎙 在听，说完停几秒或者按回车", "rec");
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}
+
+function sendAnsPiece(rec, trimMs = 0) {
+  const pcm = rec.pcm.splice(0);
+  let drop = Math.floor((trimMs / 1000) * 16000);
+  while (drop > 0 && pcm.length) {
+    const last = pcm[pcm.length - 1];
+    if (last.length <= drop) { drop -= last.length; pcm.pop(); }
+    else { pcm[pcm.length - 1] = last.subarray(0, last.length - drop); drop = 0; }
+  }
+  if (!pcm.length) return;
+  rec.pieces++;
+  rec.pieceTexts.push(transcribe(new Blob([pcmToWav(pcm, 16000)], { type: "audio/wav" }),
+    [ans.q.text, ...ans.q.points].join(" ")));
+}
+
+function closeAnsRec(rec) {
+  if (rec.recorder && rec.recorder.state !== "inactive") rec.recorder.stop();
+  rec.stream.getTracks().forEach((t) => t.stop());
+  if (rec.ctx) rec.ctx.close().catch(() => {});
+  if (ans.rec === rec) ans.rec = null;
+  $("ans-meter").hidden = true;
+}
+
+async function stopAnsRecording() {
+  const rec = ans.rec;
+  if (!rec) return;
+  const stoppedAt = performance.now();
+  const answerS = (stoppedAt - rec.started) / 1000;
+  closeAnsRec(rec);
+  ans.phase = "judging";
+  ansButtons({});
+  await rec.stopped;
+  if (rec.gen !== ans.gen) return;
+  if (rec.noSpeech || !rec.firstVoice) {
+    ans.phase = "look";
+    ansButtons({ main: "开始答 <kbd>⏎</kbd>", replay: ans.tryNo === 1, text: ans.tryNo === 1, skip: ans.tryNo === 1 });
+    ansStatus("没听到声音。准备好了按回车开始，空格重听", "idle");
+    return;
+  }
+  if (rec.chunked) {
+    const quiet = Math.max(0, stoppedAt - rec.lastVoice - 300);
+    if (rec.segmenter.speechMs() > 150 || !rec.pieces) sendAnsPiece(rec, quiet);
+  }
+  if (typeof addSpeech === "function") addSpeech(Math.min(180000, rec.lastVoice - rec.firstVoice));
+  ansStatus("正在听你说了什么…", "busy");
+  const blob = new Blob(rec.chunks, { type: rec.recorder.mimeType || "audio/webm" });
+  let stats = {};
+  try { stats = speechStats(await frameLoudness(blob)); } catch (e) { console.warn("could not measure pauses:", e); }
+  let transcript = "";
+  if (rec.chunked) {
+    const texts = await Promise.all(rec.pieceTexts);
+    if (texts.every((t) => t !== null)) transcript = texts.map((t) => t.trim()).filter(Boolean).join(" ");
+  }
+  ansStatus("正在判断…（长回答要十几秒）", "busy");
+  const form = new FormData();
+  form.append("kind", "answer");
+  form.append("ref", ans.q.id);
+  form.append("try_no", String(ans.tryNo));
+  form.append("hint", String(ans.hint));
+  form.append("listens", String(ans.listens));
+  form.append("text_shown", ans.textShown ? "1" : "0");
+  form.append("answer_s", answerS.toFixed(1));
+  for (const [k, v] of Object.entries(stats)) if (v !== null && v !== undefined) form.append(k, String(v));
+  if (transcript) form.append("transcript", transcript);
+  form.append("audio", blob, "answer");
+  let res;
+  try {
+    const r = await fetch("/api/answer-attempts", { method: "POST", body: form });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`);
+    res = await r.json();
+  } catch (e) {
+    res = { passed: null, judge: null, error: "没保存上：" + e.message, transcript, marks: [] };
+  }
+  if (rec.gen !== ans.gen) return;
+  const totalMs = performance.now() - stoppedAt;
+  if (typeof reportClient === "function") {
+    reportClient("score_timing", ans.q.id, `完整回答第 ${ans.tryNo} 遍：停止后 ${(totalMs / 1000).toFixed(2)} 秒出结果，转写 ${rec.pieces} 段边说边传`);
+  }
+  if (ans.tryNo === 1) afterFirstAnswer(res, stats, totalMs);
+  else afterRedo(res, stats, totalMs);
+}
+
+function marksList(marks, fixed) {
+  return `<ul class="ans-marks">${marks.map((m, n) => {
+    const ok = fixed[n];
+    return `<li class="${ok ? "hit" : "miss"}">${ok ? "✓" : "✗"} ${escapeHtml(m.better)}</li>`;
+  }).join("")}</ul>`;
+}
+
+function playButton(text) {
+  return `<button class="btn small ans-play" data-say="${escapeHtml(text)}" title="听一下">🔊</button>`;
+}
+
+function refLine(stats, res, extra = []) {
+  const ref = [];
+  if (stats.speech_s) ref.push(`说了 ${Math.round(stats.speech_s)} 秒`);
+  if (stats.speech_s && res.transcript) ref.push(`每分钟 ${Math.round(res.transcript.split(/\s+/).length / (stats.speech_s / 60))} 词`);
+  if (stats.long_pauses !== undefined) ref.push(`2 秒以上的停顿 ${stats.long_pauses} 次`);
+  return `<p class="recall-ref">${[...ref, ...extra].join(" · ")}</p>`;
+}
+
+function afterFirstAnswer(res, stats, totalMs) {
+  const J = res.judge;
+  ans.first = { speech_s: stats.speech_s || 0, long_pauses: stats.long_pauses, marks: J ? J.suggestions : [] };
+  const verdict = res.passed ? ["pass", "过关 ✓"]
+    : res.passed === null ? ["again", `这次没判断（${escapeHtml(res.error || "出了点问题")}），算练过`]
+    : ans.hint ? ["again", "看了提示，这一遍算练过"]
+    : ["again", "还没过，看一下差在哪"];
+  const parts = [`<div class="recall-verdict ${verdict[0]}">${verdict[1]}</div>`];
+  if (J) {
+    if (res.marks && res.marks.length) {
+      const n = J.fixed.reduce((a, b) => a + b, 0);
+      parts.push(`<p class="talk-why">上次标的 ${res.marks.length} 处，这次说对了 ${n} 处：</p>${marksList(res.marks, J.fixed)}`);
+    }
+    const why = [];
+    if (!res.passed && !ans.hint) {
+      if (!J.content_ok) why.push("内容还没答到位");
+      if ((stats.speech_s || 0) < res.min_speech_s) why.push(`说了 ${Math.round(stats.speech_s || 0)} 秒（要 ${res.min_speech_s} 秒）`);
+    }
+    if (why.length) parts.push(`<p class="talk-why">${why.join("，")}</p>`);
+    const content = [];
+    if (J.content_note) content.push(`<p class="talk-note">${escapeHtml(J.content_note)}</p>`);
+    if (J.points && J.points.length) {
+      content.push(`<ul class="talk-points">${ans.q.points.map((p, n) =>
+        `<li class="${J.points[n] ? "hit" : "miss"}">${J.points[n] ? "✓" : "✗"} ${escapeHtml(p)}</li>`).join("")}</ul>`);
+    }
+    const language = J.suggestions.map((s) => {
+      const said = s.said ? `<div class="fb-row"><span class="fb-label">你说的</span><span class="fb-said">${diffHtml(s.said, s.better)}</span></div>` : "";
+      const why = s.why ? `<p class="talk-tip">${escapeHtml(s.why)}</p>` : "";
+      return `${said}<div class="fb-row"><span class="fb-label">改好的</span><span class="fb-better">${escapeHtml(s.better)}${playButton(s.better)}</span></div>${why}`;
+    });
+    if (!language.length) language.push(`<p class="talk-note">没有要特别改的地方 ✓</p>`);
+    parts.push(`<div class="talk-cols">${talkColumn("内容", content)}${talkColumn("语言", language)}</div>`);
+  }
+  if (res.transcript && state.showHeard) parts.push(`<details class="talk-said"><summary>识别到的原话</summary><p>${escapeHtml(res.transcript)}</p></details>`);
+  const extra = [];
+  if (ans.listens > 1) extra.push(`听了 ${ans.listens} 遍题`);
+  if (ans.textShown) extra.push("看了题目文字");
+  extra.push(`说完 ${(totalMs / 1000).toFixed(1)} 秒出结果`);
+  parts.push(refLine(stats, res, extra));
+  $("ans-feedback").innerHTML = parts.join("");
+  $("ans-feedback").hidden = false;
+  $("ans-hint").hidden = true;
+  if (res.passed) { fx.pass(); celebrate("过关 ✓"); }
+  ans.results.push({ id: ans.q.id, passed: !!res.passed });
+  // the loop: answer again unless it passed with nothing to change, or could not be judged
+  const redo = J && (J.suggestions.length || !res.passed);
+  if (redo) {
+    ans.phase = "repair";
+    ansButtons({ main: "重答这道题 <kbd>⏎</kbd>" });
+    ansStatus(J.suggestions.length
+      ? "先点 🔊 听改好的说法，跟着说一两遍，然后按回车重答同一道题"
+      : "看完反馈，按回车重答同一道题", "again");
+  } else {
+    ans.phase = "done";
+    ansButtons({ main: "回去 <kbd>⏎</kbd>" });
+    ansStatus(res.passed ? "过关 ✓ 按回车回去" : "按回车回去", res.passed ? "pass" : "");
+  }
+}
+
+function afterRedo(res, stats, totalMs) {
+  const J = res.judge;
+  const marks = res.marks || [];
+  const parts = [];
+  if (!J) {
+    parts.push(`<div class="recall-verdict again">这次没判断（${escapeHtml(res.error || "出了点问题")}），算练过</div>`);
+  } else if (marks.length) {
+    const n = J.fixed.reduce((a, b) => a + b, 0);
+    const all = n === marks.length;
+    parts.push(`<div class="recall-verdict ${all ? "pass" : "again"}">刚才那 ${marks.length} 处，改过来 ${n} 处${all ? " ✓" : ""}</div>`);
+    parts.push(marksList(marks, J.fixed));
+    if (J.note) parts.push(`<p class="talk-note">${escapeHtml(J.note)}</p>`);
+    if (all) fx.pass();
+  } else {
+    parts.push(`<div class="recall-verdict pass">又答了一遍 ✓</div>`);
+  }
+  const cmp = [];
+  const a = ans.first ? ans.first.speech_s : 0, b = stats.speech_s || 0;
+  if (a && b) cmp.push(`第一遍 ${Math.round(a)} 秒，这一遍 ${Math.round(b)} 秒${b <= a ? " ✓" : ""}`);
+  if (ans.first && ans.first.long_pauses !== undefined && stats.long_pauses !== undefined) {
+    cmp.push(`长停顿 ${ans.first.long_pauses} → ${stats.long_pauses} 次${stats.long_pauses <= ans.first.long_pauses ? " ✓" : ""}`);
+  }
+  if (cmp.length) parts.push(`<p class="ans-compare">${cmp.join(" · ")}</p>`);
+  parts.push(`<p class="talk-tip">过几天这道题会回来，到时候什么都不看再答一次，那次才看出真正学会了多少。</p>`);
+  if (res.transcript && state.showHeard) parts.push(`<details class="talk-said"><summary>识别到的原话</summary><p>${escapeHtml(res.transcript)}</p></details>`);
+  $("ans-feedback").innerHTML = parts.join("");
+  $("ans-feedback").hidden = false;
+  ans.phase = "done";
+  ansButtons({ main: "回去 <kbd>⏎</kbd>" });
+  ansStatus("按回车回去", "");
+}
+
+/* Enter, or the big button. */
+function ansMain() {
+  if (state.view !== "answer") return;
+  if (ans.phase === "look") { ans.gen++; startAnsRecording(); return; }
+  if (ans.phase === "rec") { stopAnsRecording(); return; }
+  if (ans.phase === "repair") {
+    stopSpeech();
+    ans.tryNo = 2;
+    ans.gen++;
+    showAnswerText(true);
+    ans.phase = "look";
+    startAnsRecording();
+    return;
+  }
+  if (ans.phase === "done") endAnswer();
+}
+
+function ansReplay() {
+  if (state.view !== "answer" || ans.tryNo !== 1) return;
+  if (ans.phase === "rec" && ans.rec && ans.rec.firstVoice) return;   // already answering
+  if (!["rec", "look"].includes(ans.phase)) return;
+  playQuestion();
+}
+
+function ansShowText() {
+  if (state.view !== "answer" || ans.tryNo !== 1 || ans.textShown || !["rec", "look", "listen"].includes(ans.phase)) return;
+  ans.textShown = 1;
+  showAnswerText(true);
+  $("btn-ans-text").hidden = true;
+}
+
+function ansHint() {
+  if (state.view !== "answer" || ans.tryNo !== 1 || ans.hint || !["rec", "look", "listen"].includes(ans.phase)) return;
+  ans.hint = 1;
+  $("ans-hint").hidden = false;
+  $("btn-ans-hint").hidden = true;
+  toast("看了提示，这一遍算练过", 2000);
+}
+
+function ansSkip() {
+  if (state.view !== "answer" || ans.tryNo !== 1 || ans.i + 1 >= ans.list.length) return;
+  if (!["rec", "look", "listen"].includes(ans.phase) || (ans.rec && ans.rec.firstVoice)) return;
+  stopSpeech();
+  if (ans.rec) closeAnsRec(ans.rec);
+  ans.i++;
+  showAnswerQuestion();
+}
+
+function endAnswer() {
+  ans.gen++;
+  stopSpeech();
+  if (ans.rec) closeAnsRec(ans.rec);
+  ans.phase = "idle";
+  const resolve = ans.resolve;
+  ans.resolve = null;
+  if (resolve) resolve(ans.results);
+}
+
+function cancelAnswer() {
+  if (ans.phase !== "idle") endAnswer();
+}
+
+function wireAnswer() {
+  $("btn-ans-main").addEventListener("click", ansMain);
+  $("btn-ans-replay").addEventListener("click", ansReplay);
+  $("btn-ans-text").addEventListener("click", ansShowText);
+  $("btn-ans-hint").addEventListener("click", ansHint);
+  $("btn-ans-skip").addEventListener("click", ansSkip);
+  $("btn-ans-leave").addEventListener("click", () => { cancelAnswer(); });
+  $("ans-feedback").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-say]");
+    if (b) speak(b.dataset.say, "sentence");
+  });
+  document.addEventListener("keydown", (e) => {
+    if (state.view !== "answer" || e.target.closest("select, input, textarea") || e.metaKey || e.ctrlKey || e.altKey) return;
+    const k = e.key.toLowerCase();
+    if (k === "enter") { e.preventDefault(); ansMain(); }
+    else if (k === " ") { e.preventDefault(); ansReplay(); }
+    else if (k === "t") ansShowText();
+    else if (k === "h") ansHint();
+    else if (k === "s") ansSkip();
+    else if (k === "escape") cancelAnswer();
+  });
+}
+
+if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded", wireAnswer);

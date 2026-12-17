@@ -37,6 +37,10 @@ class Config:
     # Level 3 cards (docs/UNITS.md, section 17): cards.md and slides/ from the private content
     # folder; level 3 is off when the folder is missing.
     CARDS_DIR = _path("CARDS_DIR", "content/cards")
+    # Level 4 questions (docs/UNITS.md, section 18): behavioural ones in the repository,
+    # system design ones in the private content folder (skipped when missing).
+    BEHAVIOURAL_FILE = _path("BEHAVIOURAL_FILE", "builtin/behavioural.md")
+    QUESTIONS_FILE = _path("QUESTIONS_FILE", "content/questions.md")
     DATABASE = _path("DATABASE", "data/dicta.db")
     AUDIO_DIR = _path("AUDIO_DIR", "data/audio")
     # Optional single password. Leave empty to run without login (local use).

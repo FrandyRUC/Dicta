@@ -644,14 +644,17 @@ function renderUnitsHome(n) {
   const level = u ? u.level : 2;
   $("hero-kicker").textContent = n.done ? "今天已经练过 ✓ 想多练就接着来" : `闯关 · 第 ${level} 关 ${LEVEL_NAMES[level] || ""}`;
   const talkCards = n.talk || [];
+  const answerQs = n.answer || [];
   $("hero-title").textContent = u ? `第 ${u.number} 单元 · ${u.title.split(" — ")[0]}`
-    : n.queue.length ? "互动表达" : "讲卡片";
+    : n.queue.length ? "互动表达" : talkCards.length ? "讲卡片" : "完整回答";
   if (!u && !n.queue.length && talkCards.length) $("hero-kicker").textContent = n.done ? "今天已经练过 ✓ 想多练就接着来" : "闯关 · 第 3 关 讲卡片";
+  else if (!u && !n.queue.length && answerQs.length) $("hero-kicker").textContent = n.done ? "今天已经练过 ✓ 想多练就接着来" : "第 4 关 完整回答";
   const c = n.counts, parts = [];
   if (c.review) parts.push(`待复习 ${c.review} 句`);
   if (c.interaction) parts.push(`互动表达 ${c.interaction} 句`);
   if (unitQ.length) parts.push(`第 ${u.number} 单元第 ${unitQ[0].pos}–${unitQ[unitQ.length - 1].pos} 句（共 ${unitQ[0].of} 句）`);
   if (talkCards.length) parts.push(`讲卡片 ${talkCards.map((c) => c.id).join("、")}`);
+  if (answerQs.length) parts.push(answerQs[0].part === "retest" ? `复测 1 道（${answerQs[0].id}）` : "完整回答 1 道");
   $("hero-plan").textContent = "这次练：" + parts.join(" · ");
   btn.textContent = "继续";
   btn.dataset.action = "units";
@@ -664,6 +667,8 @@ function renderUnitsHome(n) {
   if (inter) line.push(`互动表达 ${inter.recalled} / ${inter.total} 句`);
   const tp = n.talk_progress;
   if (tp && tp.total) line.push(`讲卡片 ${tp.passed} / ${tp.total} 张`);
+  const ap = n.answer_progress;
+  if (ap && ap.total) line.push(`完整回答 学会 ${ap.learned} / 练过 ${ap.started} / 共 ${ap.total} 道`);
   $("hero-units").hidden = false;
   $("hero-units").textContent = line.join(" · ");
 }
@@ -671,7 +676,7 @@ function renderUnitsHome(n) {
 function renderHome() {
   const t = state.today;
   if (!t) return;
-  const units = state.next && (state.next.queue.length || (state.next.talk || []).length) ? state.next : null;
+  const units = state.next && (state.next.queue.length || (state.next.talk || []).length || (state.next.answer || []).length) ? state.next : null;
   $("hero-units").hidden = true;
   $("hero").querySelector(".plan-settings").hidden = !!units;
   if (units) {
@@ -760,20 +765,26 @@ async function startUnits() {
   try { state.next = await api("/api/next"); } catch (e) { toast(e.message); return; }
   const n = state.next;
   const cards = n.talk || [];
+  const answers = n.answer || [];
   if (!n.queue.length) {
-    // nothing to recall: only the slide cards (level 3)
+    // nothing to recall: the slide cards (level 3), then one full answer (level 4)
+    let did = false;
     if (cards.length && typeof runTalk === "function") {
-      const results = await runTalk(cards);
-      if (results.length) {
-        try { renderStreak((await api("/api/day-done", { method: "POST" })).streak); } catch { /* not counted, then */ }
-      }
-      if (state.view === "talk") switchView("home");
-      return;
+      did = (await runTalk(cards)).length > 0;
+      if (state.view !== "talk") return;            // left for another page
     }
+    if (answers.length && typeof runAnswers === "function") {
+      did = (await runAnswers(answers)).length > 0 || did;
+      if (state.view !== "answer") return;
+    }
+    if (did) {
+      try { renderStreak((await api("/api/day-done", { method: "POST" })).streak); } catch { /* not counted, then */ }
+    }
+    if (cards.length || answers.length) { switchView("home"); return; }
     renderHome();
     return;
   }
-  startSession({ mode: "units", queue: n.queue.map((q) => ({ ...q })), pos: 0, wasDone: !!n.done, talk: cards });
+  startSession({ mode: "units", queue: n.queue.map((q) => ({ ...q })), pos: 0, wasDone: !!n.done, talk: cards, answers });
 }
 
 function startToday() {
@@ -2504,6 +2515,12 @@ async function finishSession(completed) {
       s.talkResults = await runTalk(s.talk);
       if (state.view !== "talk") return;          // left for another page
     }
+    // level 4: one full answer after that
+    if (s.mode === "units" && s.answers && s.answers.length && !s.answersDone && typeof runAnswers === "function") {
+      s.answersDone = true;
+      s.answerResults = await runAnswers(s.answers);
+      if (state.view !== "answer") return;
+    }
     // a minute on the top problem words, then the summary of both
     if (await startTailDrill(s)) return;
   }
@@ -2882,9 +2899,10 @@ function switchView(name) {
   for (const t of document.querySelectorAll(".tab"))
     t.classList.toggle("active", t.dataset.view === name || (name === "assess" && t.dataset.view === "progress") ||
       (!["progress", "check", "assess"].includes(name) && t.dataset.view === "home"));
-  for (const v of ["home", "practice", "summary", "progress", "check", "assess", "talk"]) $("view-" + v).hidden = v !== name;
+  for (const v of ["home", "practice", "summary", "progress", "check", "assess", "talk", "answer"]) $("view-" + v).hidden = v !== name;
   if (name !== "assess" && typeof cancelAssessAnswer === "function") cancelAssessAnswer();
   if (name !== "talk" && typeof cancelTalk === "function") cancelTalk();
+  if (name !== "answer" && typeof cancelAnswer === "function") cancelAnswer();
   if (name !== "practice") { cancelAuto(); stopSpeech(); }
   if (name === "progress") renderProgress().catch((e) => toast(e.message));
   if (name === "home") loadToday().then(renderHome).catch((e) => toast(e.message));

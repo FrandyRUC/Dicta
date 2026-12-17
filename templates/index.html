@@ -278,6 +278,31 @@
       </div>
     </section>
 
+    <!-- Level 4: one full answer, as a single-question loop (docs/UNITS.md, parts 3 and 4) -->
+    <section id="view-answer" class="view" hidden>
+      <div class="card talk-card" id="ans-card">
+        <div class="card-head">
+          <span class="kicker" id="ans-where"></span>
+          <button class="btn small ghost" id="btn-ans-leave" title="不答了，回去（Esc）">离开 <kbd>Esc</kbd></button>
+        </div>
+        <div class="talk-focus-row"><p class="ans-question" id="ans-question"></p><span class="countdown" id="ans-count" hidden></span></div>
+        <ul class="talk-points" id="ans-hint" hidden></ul>
+        <div class="talk-meter" id="ans-meter" hidden>
+          <span id="ans-clock"></span>
+          <div class="level"><i id="ans-level"></i></div>
+        </div>
+        <div class="talk-feedback" id="ans-feedback" hidden></div>
+        <p class="auto-state talk-status" id="ans-status"></p>
+        <div class="talk-actions">
+          <button class="btn" id="btn-ans-replay">重听 <kbd>空格</kbd></button>
+          <button class="btn" id="btn-ans-text">看题目 <kbd>T</kbd></button>
+          <button class="btn" id="btn-ans-hint">提示 <kbd>H</kbd></button>
+          <button class="btn" id="btn-ans-skip">换一道 <kbd>S</kbd></button>
+          <button class="btn start" id="btn-ans-main">开始答 <kbd>⏎</kbd></button>
+        </div>
+      </div>
+    </section>
+
     <!-- Self-check -->
     <section id="view-check" class="view" hidden>
       <h1>自检</h1>

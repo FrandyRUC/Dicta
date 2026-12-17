@@ -148,6 +148,31 @@ class Judge:
         out["model"] = model
         return out
 
+    def judge_answer(self, question, said, marks=()):
+        """Level 4, first answer (a retest too, when there are marks from before): the
+        content in one sentence, at most two changes to the English, and whether the
+        earlier marks are now right. A long answer: the text model, standard tier."""
+        if not self.enabled:
+            raise JudgeError("OPENAI_API_KEY is not set")
+        marks = list(marks)
+        model = self.config.OPENAI_TEXT_MODEL
+        reply = self.call(answer_prompt(question, marks, said), self.config.OPENAI_API_KEY, model, tier=None,
+                          timeout=30, instructions=ANSWER_INSTRUCTIONS)
+        out = parse_answer_reply(reply, len(question.get("points") or []) if question["kind"] == "design" else 0, len(marks))
+        out["model"] = model
+        return out
+
+    def judge_redo(self, question, said, marks):
+        """Level 4, the second answer right after the feedback: only whether the marks were fixed."""
+        if not self.enabled:
+            raise JudgeError("OPENAI_API_KEY is not set")
+        model = self.config.OPENAI_TEXT_MODEL
+        reply = self.call(redo_prompt(question, marks, said), self.config.OPENAI_API_KEY, model, tier=None,
+                          timeout=30, instructions=REDO_INSTRUCTIONS)
+        out = parse_redo_reply(reply, len(marks))
+        out["model"] = model
+        return out
+
 
 # ---------- level 3: talking about a slide (docs/UNITS.md, sections 20 and 22) ----------
 
@@ -213,3 +238,105 @@ def parse_talk_reply(text, n_points):
                     "better": better, "why": str(s.get("why") or "").strip()[:200]})
     return {"points": points, "content_note": str(data.get("content_note") or "").strip()[:200],
             "suggestions": out[:2]}
+
+
+# ---------- level 4: one full answer, as a single-question loop (docs/UNITS.md, sections 21, 30, 31) ----------
+
+ANSWER_INSTRUCTIONS = """You help a Chinese machine learning engineer practise spoken English for technical job interviews.
+He heard one interview question and answered it out loud in English, for one to two minutes.
+English is what he is practising; his technical knowledge is not being tested.
+
+You get:
+KIND: "design" (a system design question) or "behavioural"
+QUESTION: the question
+POINTS: for a design question, the numbered key points a good answer covers (may be empty)
+MARKS: changes suggested to him earlier on this question (may be empty), each a numbered pair: SAID was how he put it then, BETTER the better way
+SAID: a speech-to-text transcript of his answer now
+
+Reply with one JSON object only, no code fences:
+{"content_ok": true or false.
+   design: true when he answered the core of the question and said nothing obviously technically wrong.
+   behavioural: true when he answered what was asked and made the situation, what he himself did, and the result clear.
+ "points": design with POINTS: one true/false per POINT, in order (true when the idea came across, in any words); otherwise [],
+ "content_note": ONE short sentence in Simplified Chinese on the content: what was missing or unclear, or that it was fine. Do not pick at fine technical detail.
+ "suggestions": at most 2 changes to his English, the ones that would help most in an interview. Pick them in this order:
+   1. what stops him being understood: the meaning is unclear, or the answer loses its structure so a listener cannot follow which step he is on;
+   2. what an interviewer would notice: a missing trade-off or result, a sentence that goes round in circles, a lot of filler;
+   3. wording that is understandable but not what a fluent speaker would say.
+   Leave grammar slips that do not affect the meaning alone, unless the same slip comes up again and again.
+   Mention pronunciation only when a word in SAID looks misrecognised in a way that changes the meaning (then the better version uses the word he meant).
+   Each item is {"said": the exact words from SAID the change is about, a short stretch copied from SAID, not the whole answer,
+                 "better": the same stretch with the fewest changes that make it clear, correct, natural spoken English. Keep his words and structure wherever they are fine. Never add facts, numbers or experience he did not say.
+                 "why": a short note in Simplified Chinese}
+   [] when nothing is worth changing.
+ "fixed": one true/false per MARK, in order: true when, in SAID, he now gets across what BETTER says, clearly and correctly (other words are fine), or no longer makes that mistake; false when he makes the same mistake again or leaves the idea out. [] when there are no MARKS.}
+
+A transcript cannot show punctuation, capital letters or hesitation: never judge those, and ignore filler words like um unless there are so many they get in the way.
+Do not mark down spelling variants of technical terms or numbers written as digits.
+Any English you write must be correct English. Never write an incorrect English sentence as an example."""
+
+REDO_INSTRUCTIONS = """You help a Chinese machine learning engineer practise spoken English for technical job interviews.
+He answered an interview question, was given at most two changes to his English, and has just answered the same question again.
+Only check whether he made those changes.
+
+You get:
+QUESTION: the question
+MARKS: the changes, each a numbered pair: SAID was how he put it the first time, BETTER the better way
+SAID: a speech-to-text transcript of his second answer
+
+Reply with one JSON object only, no code fences:
+{"fixed": one true/false per MARK, in order: true when, in SAID, he now gets across what BETTER says, clearly and correctly (other words are fine), or no longer makes that mistake; false when he makes the same mistake again or leaves the idea out,
+ "note": one short sentence in Simplified Chinese on how the second answer went on those changes}
+
+A transcript cannot show punctuation, capital letters or hesitation: never judge those, and ignore filler words like um."""
+
+
+def _marks_text(marks):
+    if not marks:
+        return "(none)"
+    return "\n".join(f"{n}. SAID: {m.get('said') or '(not quoted)'}\n   BETTER: {m['better']}"
+                     for n, m in enumerate(marks, 1))
+
+
+def answer_prompt(question, marks, said):
+    points = "\n".join(f"{n}. {p}" for n, p in enumerate(question.get("points") or [], 1)) or "(none)"
+    return (f"KIND: {question['kind']}\nQUESTION: {question['text']}\nPOINTS:\n{points}\n"
+            f"MARKS:\n{_marks_text(marks)}\nSAID: {said}")
+
+
+def redo_prompt(question, marks, said):
+    return f"QUESTION: {question['text']}\nMARKS:\n{_marks_text(marks)}\nSAID: {said}"
+
+
+def _bools(value, n):
+    if not isinstance(value, list) or len(value) != n:
+        raise JudgeError("a true/false list is missing or of the wrong length")
+    return [1 if v is True or str(v).strip().lower() in ("true", "1", "yes") else 0 for v in value]
+
+
+def parse_answer_reply(text, n_points, n_marks):
+    """The level 4 judge's JSON, checked and clipped; raises JudgeError when unusable."""
+    data = _json_object(text)
+    ok = data.get("content_ok")
+    if not isinstance(ok, bool):
+        if str(ok).strip().lower() in ("true", "false"):
+            ok = str(ok).strip().lower() == "true"
+        else:
+            raise JudgeError("content_ok missing")
+    points = _bools(data.get("points"), n_points) if n_points else []
+    fixed = _bools(data.get("fixed"), n_marks) if n_marks else []
+    out = []
+    for s in data.get("suggestions") or []:
+        if not isinstance(s, dict):
+            continue
+        better = str(s.get("better") or "").strip()[:300]
+        if better:
+            out.append({"column": "language", "said": str(s.get("said") or "").strip()[:300],
+                        "better": better, "why": str(s.get("why") or "").strip()[:200]})
+    return {"content_ok": ok, "points": points, "fixed": fixed,
+            "content_note": str(data.get("content_note") or "").strip()[:200], "suggestions": out[:2]}
+
+
+def parse_redo_reply(text, n_marks):
+    data = _json_object(text)
+    return {"fixed": _bools(data.get("fixed"), n_marks), "note": str(data.get("note") or "").strip()[:200]}
