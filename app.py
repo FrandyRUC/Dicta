@@ -313,7 +313,9 @@ def api_practice_bank():
         for q in qs:
             if topic and q.get("topic") != topic:
                 continue
-            questions.append(_answer_offer(q, "retest" if (sched.get(q["id"]) or {}).get("due") and sched[q["id"]]["due"] <= today.isoformat() else "new", sched))
+            offer = _answer_offer(q, "retest" if (sched.get(q["id"]) or {}).get("due") and sched[q["id"]]["due"] <= today.isoformat() else "new", sched)
+            offer["learned"] = (sched.get(q["id"]) or {}).get("learned", False)
+            questions.append(offer)
 
     return jsonify(
         topics=list(questions_mod.TOPICS),
