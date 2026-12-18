@@ -7,9 +7,9 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from db import answer_marks, answer_progress, answer_schedule, plan_answers
+from db import answer_marks, answer_progress, answer_schedule, plan_answers, plan_quick_groups
 from judge import JudgeError, parse_answer_reply, parse_redo_reply
-from questions import Bank, hint, parse_behavioural, parse_design
+from questions import Bank, QuickBank, hint, parse_behavioural, parse_design, parse_quick
 
 DESIGN = """# System design questions
 
@@ -50,6 +50,14 @@ def test_bank_reads_both_and_skips_a_missing_file(tmp_path):
 def test_the_builtin_behavioural_questions_parse():
     bank = Bank("builtin/behavioural.md", "nowhere.md")
     assert len(bank.questions()) == 12 and not bank.problems
+
+
+def test_builtin_quick_questions_are_four_question_topic_groups():
+    groups = QuickBank("builtin/quick.md").groups()
+    assert len(groups) == 8
+    assert all(len(g["questions"]) == 4 for g in groups)
+    assert groups[0]["questions"][0]["id"] == "qq-01"
+    assert len(parse_quick("## Topic\n- qq-01 One?\n- qq-02 Two?\n- qq-03 Three?\n- qq-04 Four?")) == 1
 
 
 def row(ref, day, try_no=1, content_ok=True, fixed=(), marks=("a",), speech_s=70.0, judged=True):
@@ -99,6 +107,17 @@ def test_plan_answers_retests_first_then_new_taking_turns():
     assert [(q["id"], part) for q, part in picked] == [("bq-2", "retest"), ("bq-1", "retest"),
                                                        ("d-2", "new"), ("bq-3", "new")]
     assert answer_progress(qs, sched) == {"learned": 0, "started": 3, "total": 5}
+
+
+def test_plan_quick_groups_as_a_unit_and_retest_after_three_days():
+    groups = QuickBank("builtin/quick.md").groups()
+    rows = []
+    for q in groups[0]["questions"]:
+        rows.append({"ref": q["id"], "day": "2026-12-01", "try_no": 1,
+                     "verdict": json.dumps({"content_ok": True, "fixed": [], "suggestions": []})})
+    picked = plan_quick_groups(groups, rows, "2026-12-04")
+    assert len(picked) == 4 and {q["group"] for q in picked} == {groups[0]["id"]}
+    assert {q["part"] for q in picked} == {"retest"}
 
 
 def test_answer_marks_for_a_redo_and_a_retest():
@@ -176,6 +195,39 @@ def test_next_offers_questions(client):
     # the question may be read out
     app_module, _ = client
     assert app_module.can_speak("Tell me about yourself.")
+    assert n["quick"]["title"] == "Recommendation basics"
+    assert len(n["quick"]["questions"]) == 4 and len(n["quick"]["options"]) == 3
+
+
+def test_quick_attempt_records_reaction_time_and_feedback(client, monkeypatch):
+    app_module, c = client
+    monkeypatch.setattr(app_module.judge.config, "OPENAI_API_KEY", "k")
+    monkeypatch.setattr(app_module.judge, "judge_quick", lambda q, said, marks=(): {
+        "content_ok": True, "content_note": "答到了", "overall": "表达清楚", "corrected": "The model ranks candidates.",
+        "points": [], "fixed": [1] * len(marks),
+        "suggestions": [{"said": "rank the item", "better": "ranks the item", "why": "主谓一致"}],
+    })
+    r = post(c, kind="quick", ref="qq-01", reaction_s="1.35", answer_s="15", speech_s="12",
+             transcript="The ranking model orders the candidates by relevance.").get_json()
+    assert r["judge"]["content_ok"] is True
+    assert app_module.can_speak("ranks the item")
+    assert app_module.can_speak("The model ranks candidates.")
+    rows = app_module.store.answer_rows("quick")
+    assert rows[0]["reaction_s"] == 1.35 and rows[0]["ref"] == "qq-01"
+
+
+def test_quick_retest_focus_is_limited_to_two_marks_for_the_group(client, monkeypatch):
+    app_module, _ = client
+    on_day(app_module, monkeypatch, "2026-12-01")
+    qs = QuickBank("builtin/quick.md").groups()[0]["questions"]
+    for index, q in enumerate(qs):
+        suggestions = ([{"said": "we use", "better": "we used"}, {"said": "is good", "better": "works well"}]
+                       if index == 0 else ([{"said": "use model", "better": "use a model"}] if index == 1 else []))
+        app_module.store.add_answer(kind="quick", ref=q["id"], try_no=1, hint=0, completed=1,
+            verdict=json.dumps({"content_ok": True, "fixed": [], "suggestions": suggestions}), passed=1)
+    on_day(app_module, monkeypatch, "2026-12-04")
+    assert len(app_module.quick_marks("qq-01", redo=False)) == 2
+    assert app_module.quick_marks("qq-02", redo=False) == []
 
 
 def test_the_loop_answer_redo_retest(client, monkeypatch):

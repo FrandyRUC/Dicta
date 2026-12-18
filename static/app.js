@@ -644,22 +644,26 @@ function renderUnitsHome(n) {
   const level = u ? u.level : 2;
   $("hero-kicker").textContent = n.done ? "今天已经练过 ✓ 想多练就接着来" : `闯关 · 第 ${level} 关 ${LEVEL_NAMES[level] || ""}`;
   const talkCards = n.talk || [];
+  const quickGroup = n.quick;
   const answerQs = n.answer || [];
   $("hero-title").textContent = u ? `第 ${u.number} 单元 · ${u.title.split(" — ")[0]}`
-    : n.queue.length ? "互动表达" : talkCards.length ? "讲卡片" : "完整回答";
+    : n.queue.length ? "互动表达" : quickGroup ? "快问快答" : talkCards.length ? "讲卡片" : "完整回答";
   if (!u && !n.queue.length && talkCards.length) $("hero-kicker").textContent = n.done ? "今天已经练过 ✓ 想多练就接着来" : "闯关 · 第 3 关 讲卡片";
   else if (!u && !n.queue.length && answerQs.length) $("hero-kicker").textContent = n.done ? "今天已经练过 ✓ 想多练就接着来" : "第 4 关 完整回答";
+  else if (!u && !n.queue.length && quickGroup) $("hero-kicker").textContent = n.done ? "今天已经练过 ✓ 想多练就接着来" : `第 1 部分 · ${quickGroup.part === "retest" ? "复测" : "快问快答"}`;
   const c = n.counts, parts = [];
   if (c.review) parts.push(`待复习 ${c.review} 句`);
   if (c.interaction) parts.push(`互动表达 ${c.interaction} 句`);
   if (unitQ.length) parts.push(`第 ${u.number} 单元第 ${unitQ[0].pos}–${unitQ[unitQ.length - 1].pos} 句（共 ${unitQ[0].of} 句）`);
+  if (quickGroup) parts.push(`${quickGroup.part === "retest" ? "复测" : "快问快答"} · ${quickGroup.title}`);
   if (talkCards.length) parts.push(`讲卡片 ${talkCards.map((c) => c.id).join("、")}`);
   if (answerQs.length) parts.push(answerQs[0].part === "retest" ? `复测 1 道（${answerQs[0].id}）` : "完整回答 1 道");
   $("hero-plan").textContent = "这次练：" + parts.join(" · ");
   btn.textContent = "继续";
   btn.dataset.action = "units";
   $("hero-hint").hidden = false;
-  $("hero-hint").textContent = "回车开始 · 屏幕上给中文意思，你用英文说出来，换个说法也行；不会就按 H 看答案";
+  $("hero-hint").textContent = quickGroup ? "回车开始 · 听完题目马上用英文答一两句；空格重听，T 看文字，S 换主题组" :
+    "回车开始 · 屏幕上给中文意思，你用英文说出来，换个说法也行；不会就按 H 看答案";
   const design = n.units.filter((x) => x.kind === "design");
   const inter = n.units.find((x) => x.kind === "interaction");
   const sum = (arr, k) => arr.reduce((a, x) => a + x[k], 0);
@@ -676,7 +680,7 @@ function renderUnitsHome(n) {
 function renderHome() {
   const t = state.today;
   if (!t) return;
-  const units = state.next && (state.next.queue.length || (state.next.talk || []).length || (state.next.answer || []).length) ? state.next : null;
+  const units = state.next && (state.next.queue.length || (state.next.talk || []).length || state.next.quick || (state.next.answer || []).length) ? state.next : null;
   $("hero-units").hidden = true;
   $("hero").querySelector(".plan-settings").hidden = !!units;
   if (units) {
@@ -765,12 +769,17 @@ async function startUnits() {
   try { state.next = await api("/api/next"); } catch (e) { toast(e.message); return; }
   const n = state.next;
   const cards = n.talk || [];
+  const quickGroup = n.quick;
   const answers = n.answer || [];
   if (!n.queue.length) {
-    // nothing to recall: the slide cards (level 3), then one full answer (level 4)
+    // Warm up with Part 1 before the longer Part 2 answer.
     let did = false;
+    if (quickGroup && typeof runQuickGroup === "function") {
+      did = (await runQuickGroup(quickGroup)).length > 0;
+      if (state.view !== "answer") return;
+    }
     if (cards.length && typeof runTalk === "function") {
-      did = (await runTalk(cards)).length > 0;
+      did = (await runTalk(cards)).length > 0 || did;
       if (state.view !== "talk") return;            // left for another page
     }
     if (answers.length && typeof runAnswers === "function") {
@@ -780,11 +789,11 @@ async function startUnits() {
     if (did) {
       try { renderStreak((await api("/api/day-done", { method: "POST" })).streak); } catch { /* not counted, then */ }
     }
-    if (cards.length || answers.length) { switchView("home"); return; }
+    if (quickGroup || cards.length || answers.length) { switchView("home"); return; }
     renderHome();
     return;
   }
-  startSession({ mode: "units", queue: n.queue.map((q) => ({ ...q })), pos: 0, wasDone: !!n.done, talk: cards, answers });
+  startSession({ mode: "units", queue: n.queue.map((q) => ({ ...q })), pos: 0, wasDone: !!n.done, talk: cards, quick: quickGroup, answers });
 }
 
 function startToday() {
@@ -2514,6 +2523,11 @@ async function finishSession(completed) {
       s.talkDone = true;
       s.talkResults = await runTalk(s.talk);
       if (state.view !== "talk") return;          // left for another page
+    }
+    if (s.mode === "units" && s.quick && !s.quickDone && typeof runQuickGroup === "function") {
+      s.quickDone = true;
+      s.quickResults = await runQuickGroup(s.quick);
+      if (state.view !== "answer") return;
     }
     // level 4: one full answer after that
     if (s.mode === "units" && s.answers && s.answers.length && !s.answersDone && typeof runAnswers === "function") {

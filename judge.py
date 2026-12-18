@@ -162,6 +162,17 @@ class Judge:
         out["model"] = model
         return out
 
+    def judge_quick(self, question, said, marks=()):
+        if not self.enabled:
+            raise JudgeError("OPENAI_API_KEY is not set")
+        model = self.config.OPENAI_TEXT_MODEL
+        prompt = ("QUESTION: " + question["text"] + "\nMARKS:\n" + _marks_text(marks) + "\nSAID: " + said)
+        reply = self.call(prompt, self.config.OPENAI_API_KEY, model, tier=None, timeout=30,
+                          instructions=QUICK_INSTRUCTIONS)
+        out = parse_answer_reply(reply, 0, len(marks))
+        out["model"] = model
+        return out
+
     def judge_redo(self, question, said, marks):
         """Level 4, the second answer right after the feedback: only whether the marks were fixed."""
         if not self.enabled:
@@ -291,6 +302,11 @@ Reply with one JSON object only, no code fences:
  "note": one short sentence in Simplified Chinese on how the second answer went on those changes}
 
 A transcript cannot show punctuation, capital letters or hesitation: never judge those, and ignore filler words like um."""
+
+QUICK_INSTRUCTIONS = """You evaluate one short answer to a natural spoken technical interview question.
+The answer should address the question in one or two sentences. Judge only whether it answers the question, not detailed technical correctness. Give at most two useful English corrections, keeping the speaker's wording and meaning. If the answer is off target, content_ok must be false. Return JSON only:
+{"content_ok":true,"content_note":"one short Chinese sentence","overall":"one short Chinese sentence","corrected":"the full corrected answer","suggestions":[{"said":"exact words","better":"minimal correction","why":"简短中文说明"}],"fixed":[]}
+If MARKS are present, include one true/false in fixed for each mark. Any English you write must be correct. Never invent facts."""
 
 
 def _marks_text(marks):

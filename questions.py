@@ -126,3 +126,41 @@ class Bank:
 
 def hint(q):
     return q["points"] if q["kind"] == "design" else [BEHAVIOURAL_HINT]
+
+
+def parse_quick(text):
+    """Read Part 1 questions, grouped by their level-two topic heading."""
+    groups, current = [], None
+    seen = set()
+    for line in text.splitlines():
+        heading = re.match(r"^##\s+(.+?)\s*$", line)
+        if heading:
+            current = {"id": heading.group(1), "title": heading.group(1), "questions": []}
+            groups.append(current)
+            continue
+        m = re.match(r"^\s*[-*]\s+(qq-\d+)\s+(.+?)\s*$", line)
+        if m and current:
+            qid, question = m.groups()
+            if qid in seen:
+                continue
+            seen.add(qid)
+            current["questions"].append({"id": qid, "kind": "quick", "text": question,
+                                         "points": [], "group": current["id"], "group_title": current["title"]})
+    return [g for g in groups if len(g["questions"]) == 4]
+
+
+class QuickBank(_File):
+    def __init__(self, path):
+        super().__init__(path, lambda text: (parse_quick(text), []))
+
+    def groups(self):
+        return self.read()
+
+    def questions(self):
+        return [q for group in self.groups() for q in group["questions"]]
+
+    def get(self, qid):
+        return next((q for q in self.questions() if q["id"] == qid), None)
+
+    def texts(self):
+        return {q["text"] for q in self.questions()}
