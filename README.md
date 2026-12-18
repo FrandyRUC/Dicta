@@ -26,7 +26,7 @@ sentences you can now say smoothly.
 - **Problem-word drill**: words marked wrong in sentences are listed on the progress page; click one to drill words on their own (hear it, see its IPA, say it, two correct in a row clears it). Clicking any word in a sentence also shows its IPA. IPA comes from the CMU Pronouncing Dictionary (bundled in `vendor/cmudict`); words it lacks, like model names, are asked of the OpenAI model once. Cleared words leave the list until they go wrong in a sentence again. Small function words are left out, since missing them is usually the recogniser, not you
 - **Keyboard**: Enter start / carry on, Space play/pause, R record/stop (or hold R, or the record button, while speaking and let go to score at once), P replay mine, T Chinese, E read the expression, S slow, A automatic mode on/off, ← → move, Esc stop
 
-See `docs/PRD.md` for the plan: v0.3 adds intonation and rhythm scoring with pitch and waveform comparison, v0.4 adds recall mode and AI interview questions.
+> This list still describes the sentence practice that came first. Daily practice is being simplified to answering interview questions (quick questions, then one full answer); sentence practice moves to its own library page. See `docs/UNITS.md` part 6 and `docs/NEXT.md`; this section is rewritten with that change.
 
 ## Azure pronunciation assessment (recommended for scoring)
 
@@ -136,10 +136,10 @@ pytest
 
 ## Docs
 
-- [Product vision](docs/VISION.md)
-- [Five levels: plan and design](docs/UNITS.md)
-- [Product requirements (history)](docs/PRD.md)
-- [Technical design](docs/DESIGN.md)
+- [Where things stand and what comes next](docs/NEXT.md)
+- [Product vision, one page](docs/VISION.md)
+- [Spec: practice rules and design notes](docs/UNITS.md)
+- [Earlier documents (history)](docs/archive/README.md)
 
 ## Tech stack
 

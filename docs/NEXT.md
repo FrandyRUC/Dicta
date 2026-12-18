@@ -1,7 +1,9 @@
 # Dicta — where things stand and what comes next
 
-Handoff note (2026-12-17). Read this first, then `docs/VISION.md` and `docs/UNITS.md`
-(the authoritative spec; parts 4–5 hold the latest decisions).
+Handoff note (updated 2026-12-17, evening). Read this first, then `docs/UNITS.md`:
+part 6 decides what daily practice and the pages hold; parts 4–5 hold the rules for
+Part 1 and Part 2. `docs/VISION.md` is the one-page why. Older documents are in
+`docs/archive/` and are history only.
 
 ## Working agreements
 
@@ -19,21 +21,25 @@ Handoff note (2026-12-17). Read this first, then `docs/VISION.md` and `docs/UNIT
 | Levels 1–3 (shadowing, recall, talking about a slide card) | earlier PRs, UNITS parts 1–3 |
 | Test session vs daily single-question loop, feedback rules, question order | UNITS part 4 (sections 29–37) |
 | Level 4 = Part 2: one question, answer, feedback, repair, answer again, retest in 3 days then 2 weeks | PR #48, UNITS section 37; `questions.py`, `judge.judge_answer` / `judge_redo`, `db.answer_schedule` / `plan_answers`, `static/answer.js` (level 4 section) |
-| Part 2 shows the whole transcript with every change marked, the corrected text (🔊), and an overall note | this PR, UNITS section 37 |
-| Part 1 design and question bank (32 questions, 8 topics) | PR #49, UNITS part 5 (sections 38–41), `builtin/quick.md` — **code not written yet** |
+| Part 2 shows the whole transcript with every change marked, the corrected text (🔊), and an overall note | PR #50, UNITS section 37 |
+| Part 1 design and question bank (32 questions, 8 topics) | PR #49, UNITS part 5 (sections 38–41), `builtin/quick.md` |
+| Part 1 code | PR #51 |
+| Simplification design: one daily line (Part 1 group + one Part 2 question), cards folded into Part 2, sentence practice moved to a library page, old docs archived | this PR, UNITS part 6 (sections 42–50) — **code not written yet** |
 
 ## Next, in this order (agreed with the user)
 
-1. **Part 1 code** — follow UNITS sections 38–41: groups of 4 questions by topic, audio only, no feedback between questions, record reaction time (question end → first voice), feedback after the group (one line per question; an off-target answer shows the question text and "可能没听懂"; at most two language marks), redo only the questions with marks or misses, retest per group (3 days / 2 weeks), Part 1 before Part 2 in one press of "继续", S skips to another group. Reuse the level 4 code in `static/answer.js` and the scheduling in `db.py`.
-2. **Five scores** like ELSA: pronunciation, fluency, intonation, grammar, vocabulary, each 0–100, shown separately (no total), only on Part 2 answers and the weekly test (Part 1 answers are too short).
+1. **Simplification code** — UNITS part 6, sections 43–49. Only removes and reorganises; no new features, no data dropped. Rewrite the README features section in the same PR. The user then practises with it for about a week before the next step.
+2. **Weekly test session** — UNITS sections 29 and 35: once a week on one topic, Part 1 + Part 2 + Part 3, 10–15 minutes; report = main problem + what to practise next + the five scores. The baseline (three fixed questions, section 47) stays and is re-recorded about every 4 weeks.
+   - **Five scores** like ELSA — pronunciation, fluency, intonation, grammar, vocabulary, each 0–100, shown separately (no total) — appear only in the weekly test report, not in daily feedback, which stays at two marks.
    - Pronunciation, fluency, intonation: Azure pronunciation assessment, unscripted (no reference text), accuracy / fluency / prosody scores, HundredMark; prosody is en-US only; use continuous mode for audio over 30 s. The browser already loads the Azure Speech SDK for level 1 (`static/app.js`, "scoring: Azure pronunciation assessment").
    - Grammar, vocabulary: Azure's content assessment was retired in July 2025, so score these with the LLM judge against a written rubric, returning 0–100 and a CEFR band.
    - C1 target: ELSA maps its score to CEFR as B2 63–76, C1 77–86, C2 87–100. Dicta's scores are on a different scale, so calibrate: for the first two weeks the user also does an ELSA free-speaking session on the day of the weekly test and both are compared; ask the user for his current ELSA sub-scores as the starting point.
-   - Show the trend per week against the C1 line; per-dimension advice on how to train is in the discussion summary below.
-3. **Part 3 follow-ups (level 5)** — UNITS section 36: interviewer role by question type (Amazon Bar Raiser-style for behavioural, senior recommender-systems engineer for recommender questions, senior engineer of the field otherwise); pick a concrete claim from the transcript, then ask; drill one thread two or three levels; one short question at a time; audio only; aim for 2–3 s latency; evaluate on 10 real answers before shipping.
-4. **Weekly test session** — UNITS sections 29 and 35: once a week, replaces the monthly assessment; Part 1 + Part 2 + Part 3 on one topic, 10–15 minutes; report = main problem + what to practise next + the five scores; about every 4 weeks also re-record the three fixed baseline questions.
+   - Show the trend per week against the C1 line.
+3. **Part 3 follow-ups (level 5)** — UNITS section 36, first inside the weekly test, later possibly after a daily Part 2 answer: interviewer role by question type (Amazon Bar Raiser-style for behavioural, senior recommender-systems engineer for recommender questions and cards, senior engineer of the field otherwise); pick a concrete claim from the transcript, then ask; drill one thread two or three levels; one short question at a time; audio only; aim for 2–3 s latency; evaluate on 10 real answers before shipping.
 
-Also open: system design questions for level 4 (`questions.md` in the private content folder, format in UNITS section 37) — none written yet, so only behavioural questions are offered. Not yet checked with real OpenAI calls: how long the Part 2 judge takes and how good its marks are.
+Rule for anything after that: add only what a week of real use shows is missing, and remove something whenever a feature is added.
+
+Also open: system design questions for Part 2 (`questions.md` in the private content folder, format in UNITS section 37) — none written yet, so Part 2 offers behavioural questions and, after step 1, cards. Not yet checked with real OpenAI calls: how long the Part 2 judge takes and how good its marks are.
 
 ## How each score is trained (for the report)
 
