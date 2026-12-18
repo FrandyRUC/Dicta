@@ -872,12 +872,12 @@ function cancelAnswer() {
 }
 
 function wireAnswer() {
-  $("btn-ans-main").addEventListener("click", ansMain);
-  $("btn-ans-replay").addEventListener("click", ansReplay);
-  $("btn-ans-text").addEventListener("click", ansShowText);
+  $("btn-ans-main").addEventListener("click", () => quick.active ? quickClick("btn-ans-main") : ansMain());
+  $("btn-ans-replay").addEventListener("click", () => quick.active ? quickClick("btn-ans-replay") : ansReplay());
+  $("btn-ans-text").addEventListener("click", () => quick.active ? quickClick("btn-ans-text") : ansShowText());
   $("btn-ans-hint").addEventListener("click", ansHint);
-  $("btn-ans-skip").addEventListener("click", ansSkip);
-  $("btn-ans-leave").addEventListener("click", () => { cancelAnswer(); });
+  $("btn-ans-skip").addEventListener("click", () => quick.active ? quickClick("btn-ans-skip") : ansSkip());
+  $("btn-ans-leave").addEventListener("click", () => { if (quick.active) quickClick("btn-ans-leave"); else cancelAnswer(); });
   $("ans-feedback").addEventListener("click", (e) => {
     const b = e.target.closest("[data-say]");
     if (b) speak(b.dataset.say, "sentence");
@@ -885,6 +885,14 @@ function wireAnswer() {
   document.addEventListener("keydown", (e) => {
     if (state.view !== "answer" || e.target.closest("select, input, textarea") || e.metaKey || e.ctrlKey || e.altKey) return;
     const k = e.key.toLowerCase();
+    if (quick.active) {
+      if (k === "enter") { e.preventDefault(); quickClick("btn-ans-main"); }
+      else if (k === " ") { e.preventDefault(); quickClick("btn-ans-replay"); }
+      else if (k === "t") quickClick("btn-ans-text");
+      else if (k === "s") quickClick("btn-ans-skip");
+      else if (k === "escape") quickClick("btn-ans-leave");
+      return;
+    }
     if (k === "enter") { e.preventDefault(); ansMain(); }
     else if (k === " ") { e.preventDefault(); ansReplay(); }
     else if (k === "t") ansShowText();
@@ -892,6 +900,164 @@ function wireAnswer() {
     else if (k === "s") ansSkip();
     else if (k === "escape") cancelAnswer();
   });
+}
+
+/* Part 1: one topic at a time. Capture all four short answers before showing feedback. */
+const quick = { active: false, group: null, index: 0, answers: [], phase: "idle", rec: null, listens: 0, shown: false, redo: false, redoQueue: [], options: [], optionIndex: 0, gen: 0 };
+
+function runQuickGroup(group) {
+  return new Promise((resolve) => {
+    Object.assign(quick, { active: true, group, index: 0, answers: [], phase: "idle", resolve,
+      options: group.options || [group], optionIndex: 0, redo: false, redoQueue: [], gen: 0, listens: 0, shown: false });
+    switchView("answer");
+    showQuickQuestion();
+  });
+}
+
+function showQuickQuestion() {
+  const q = quick.redo ? quick.redoQueue[quick.index] : quick.group.questions[quick.index];
+  if (!q) { quickFeedback(); return; }
+  const gen = ++quick.gen;
+  quick.q = q; quick.phase = "listen";
+  $("ans-where").textContent = `第 1 部分 · ${quick.group_title || quick.group.title} · ${quick.index + 1} / ${quick.redo ? quick.redoQueue.length : 4}`;
+  $("ans-question").textContent = quick.shown ? q.text : "题目只放声音。答一两句即可。";
+  $("ans-question").classList.toggle("hidden-text", !quick.shown);
+  $("ans-hint").hidden = true; $("ans-feedback").hidden = true; $("ans-meter").hidden = true;
+  ansButtons({});
+  $("btn-ans-replay").hidden = quick.redo;
+  $("btn-ans-skip").hidden = quick.redo || quick.answers.length > 0 || quick.options.length < 2;
+  $("btn-ans-skip").textContent = "换一组 <kbd>S</kbd>";
+  quick.listens++;
+  speak(q.text, "sentence").then(() => {
+    if (quick.active && quick.phase === "listen" && gen === quick.gen) quickStartRecording();
+  });
+}
+
+async function quickStartRecording() {
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
+  catch { quickMiss(); return; }
+  const rec = { stream, chunks: [], started: performance.now(), firstVoice: 0, lastVoice: 0 };
+  quick.rec = rec; quick.phase = "rec";
+  rec.recorder = new MediaRecorder(stream); rec.recorder.ondataavailable = (e) => { if (e.data.size) rec.chunks.push(e.data); };
+  rec.stopped = new Promise((resolve) => { rec.recorder.onstop = resolve; }); rec.recorder.start();
+  $("btn-ans-main").innerHTML = "答完了 <kbd>⏎</kbd>"; $("btn-ans-main").hidden = false;
+  $("btn-ans-replay").hidden = quick.redo; $("btn-ans-text").hidden = quick.redo;
+  $("btn-ans-skip").hidden = quick.redo || quick.answers.length > 0 || quick.options.length < 2;
+  $("btn-ans-hint").hidden = true;
+  ansStatus("🎙 答一两句，停 2.5 秒会自动结束", "rec"); $("ans-meter").hidden = false;
+  const ctx = new (window.AudioContext || window.webkitAudioContext)(); rec.ctx = ctx;
+  const an = ctx.createAnalyser(); an.fftSize = 1024; ctx.createMediaStreamSource(stream).connect(an);
+  const buf = new Float32Array(an.fftSize); const start = performance.now();
+  const tick = () => {
+    if (quick.rec !== rec) return;
+    an.getFloatTimeDomainData(buf); let sum = 0; for (const x of buf) sum += x * x;
+    const now = performance.now(), loud = Math.sqrt(sum / buf.length) > 0.018;
+    if (loud) { if (!rec.firstVoice) rec.firstVoice = now; rec.lastVoice = now; }
+    if (rec.firstVoice) $("btn-ans-skip").hidden = true;
+    $("ans-clock").textContent = rec.firstVoice ? `反应 ${((rec.firstVoice - rec.started) / 1000).toFixed(1)} 秒` : "等你开口…";
+    if (!rec.firstVoice && now - start > 20000) { quickStop(true); return; }
+    if (rec.firstVoice && (now - rec.lastVoice > 2500 || now - start > 45000)) { quickStop(false); return; }
+    requestAnimationFrame(tick);
+  }; requestAnimationFrame(tick);
+}
+
+function quickClose(rec) {
+  if (rec.recorder.state !== "inactive") rec.recorder.stop(); rec.stream.getTracks().forEach((t) => t.stop());
+  if (rec.ctx) rec.ctx.close().catch(() => {}); if (quick.rec === rec) quick.rec = null; $("ans-meter").hidden = true;
+}
+
+async function quickStop(missed = false) {
+  const rec = quick.rec; if (!rec) return;
+  const ended = performance.now(); quick.phase = "judging"; ansButtons({}); quickClose(rec); await rec.stopped;
+  if (missed || !rec.firstVoice) { await quickSubmit(null, null, (ended - rec.started) / 1000, true); return; }
+  const blob = new Blob(rec.chunks, { type: rec.recorder.mimeType || "audio/webm" });
+  let transcript = ""; try { transcript = (await transcribe(blob, quick.q.text)) || ""; } catch { /* saved as unjudged practice */ }
+  let stats = {}; try { stats = speechStats(await frameLoudness(blob)); } catch { /* optional */ }
+  await quickSubmit(blob, transcript, (rec.firstVoice - rec.started) / 1000, false, stats, (ended - rec.started) / 1000);
+}
+
+async function quickSubmit(blob, transcript, reaction, missed, stats = {}, answerS = 0) {
+  const form = new FormData(); form.append("kind", "quick"); form.append("ref", quick.q.id);
+  form.append("try_no", quick.redo ? "2" : "1"); form.append("hint", "0"); form.append("listens", String(quick.listens));
+  form.append("text_shown", quick.shown ? "1" : "0"); form.append("reaction_s", reaction.toFixed(2)); form.append("answer_s", answerS.toFixed(1));
+  if (quick.redo) form.append("marks", JSON.stringify(quick.focusMarksById[quick.q.id] || []));
+  if (missed) form.append("missed", "1"); if (transcript) form.append("transcript", transcript);
+  for (const [k, v] of Object.entries(stats)) if (v !== null && v !== undefined) form.append(k, String(v));
+  if (blob) form.append("audio", blob, "quick");
+  let res; try { const r = await fetch("/api/answer-attempts", { method: "POST", body: form }); res = await r.json(); }
+  catch { res = { judge: null, error: "保存失败" }; }
+  if (quick.redo) { quick.answers.find((a) => a.q.id === quick.q.id).redo = res; }
+  else quick.answers.push({ q: quick.q, res, reaction, transcript, missed });
+  quick.index++; quick.listens = 0; quick.shown = !!quick.redo;
+  if (quick.redo && quick.index >= quick.redoQueue.length) quickFeedback(); else showQuickQuestion();
+}
+
+function quickMiss() { quickSubmit(null, null, 20, true); }
+
+function quickFeedback() {
+  quick.phase = "feedback"; const parts = []; const languageMarks = []; const overall = [];
+  for (const a of quick.answers) {
+    const J = a.res.judge; const off = a.missed || (J && !J.content_ok);
+    const questionMarks = J && J.suggestions || [];
+    const resultMark = a.missed ? "✗" : !J ? "⚠️" : J.content_ok ? "✓" : "✗";
+    parts.push(`<div class="quick-feedback"><b>${resultMark} ${escapeHtml(a.q.id)}</b> · 反应 ${a.reaction.toFixed(1)} 秒${off ? ` · <span class="talk-why">可能没听懂</span><div>${escapeHtml(a.q.text)}</div>` : ""}`);
+    if (a.transcript) parts.push(fullAnswer(a.transcript, J && J.corrected));
+    if (!J && a.res.error) parts.push(`<p class="talk-note">这次没判断：${escapeHtml(a.res.error)}，算练过</p>`);
+    if (J && a.res.marks && a.res.marks.length) {
+      const fixed = J.fixed || [];
+      const done = fixed.filter(Boolean).length;
+      parts.push(`<p class="talk-note">上次标的 ${a.res.marks.length} 处，这次改对 ${done} 处</p>${marksList(a.res.marks, fixed)}`);
+      a.res.marks.forEach((mark, index) => {
+        if (!fixed[index]) languageMarks.push({ ...mark, qid: a.q.id });
+      });
+    }
+    if (a.redo && a.redo.transcript) parts.push(`<div><b>重答：</b>${fullAnswer(a.redo.transcript, "")}</div>`);
+    if (J && J.overall) overall.push(J.overall);
+    for (const m of questionMarks) {
+      if (!languageMarks.some((existing) => existing.qid === a.q.id && existing.said === m.said && existing.better === m.better)) {
+        languageMarks.push({ ...m, qid: a.q.id });
+      }
+    }
+    parts.push("</div>");
+  }
+  if (overall.length) parts.unshift(`<p class="ans-overall"><b>整体：</b>${escapeHtml(overall[0])}</p>`);
+  if (languageMarks.length) parts.push(`<div class="quick-marks"><b>语言 · 重答时重点改这两处</b>${languageMarks.slice(0, 2).map((m) =>
+    `<p><small>${escapeHtml(m.qid)}</small> ${diffHtml(m.said, m.better)} → ${escapeHtml(m.better)} ${playButton(m.better)}</p>`).join("")}</div>`);
+  $("ans-feedback").innerHTML = parts.join(""); $("ans-feedback").hidden = false;
+  const selectedMarks = languageMarks.slice(0, 2);
+  quick.focusMarksById = {};
+  for (const mark of selectedMarks) (quick.focusMarksById[mark.qid] ||= []).push({ said: mark.said, better: mark.better });
+  const focusIds = new Set(selectedMarks.map((m) => m.qid));
+  const needs = quick.answers.filter((a) => a.missed || (a.res.judge &&
+    (!a.res.judge.content_ok || focusIds.has(a.q.id) || (a.res.judge.fixed || []).some((fixed) => !fixed))));
+  if (!quick.redo && needs.length) {
+    quick.redoQueue = needs.map((a) => a.q); quick.index = 0; quick.redo = true; quick.phase = "redo-ready";
+    ansButtons({ main: "重答有问题的题 <kbd>⏎</kbd>" }); ansStatus(`重答 ${needs.length} 题，可先看题目文字`, "again");
+  } else {
+    ansButtons({ main: "回去 <kbd>⏎</kbd>" }); ansStatus("这一组完成，按回车继续", "pass");
+  }
+}
+
+function quickClick(id) {
+  if (id === "btn-ans-main") {
+    if (quick.phase === "rec") quickStop();
+    else if (quick.phase === "redo-ready") { $("ans-feedback").hidden = true; quick.index = 0; showQuickQuestion(); }
+    else if (quick.phase === "feedback") { quick.active = false; quick.resolve(quick.answers); }
+  } else if (id === "btn-ans-replay" && !quick.redo && ["listen", "rec"].includes(quick.phase) && !quick.rec?.firstVoice) {
+    if (quick.rec) quickClose(quick.rec); quick.rec = null; stopSpeech(); showQuickQuestion();
+  } else if (id === "btn-ans-text" && !quick.redo) {
+    quick.shown = true; $("ans-question").textContent = quick.q.text; $("ans-question").classList.remove("hidden-text"); $("btn-ans-text").hidden = true;
+  } else if (id === "btn-ans-skip" && !quick.redo && !quick.answers.length && quick.options.length > 1) {
+    if (quick.rec) quickClose(quick.rec);
+    stopSpeech(); quick.optionIndex = (quick.optionIndex + 1) % quick.options.length;
+    quick.group = quick.options[quick.optionIndex]; quick.index = 0; quick.phase = "idle"; quick.listens = 0; quick.shown = false; quick.gen++;
+    showQuickQuestion();
+  }
+  else if (id === "btn-ans-leave") {
+    quick.gen++; stopSpeech(); if (quick.rec) quickClose(quick.rec);
+    quick.active = false; quick.phase = "idle"; quick.resolve([]);
+  }
 }
 
 if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded", wireAnswer);

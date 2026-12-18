@@ -13,7 +13,7 @@ from flask import Flask, jsonify, redirect, render_template, request, send_file,
 from config import Config
 from db import (ACHIEVEMENTS, STAGES, stuck_items, trend, Store, achievement_info, build_session, check_achievements,
                 plan_next, plan_talk, talk_progress, answer_passed,
-                plan_answers, answer_schedule, answer_progress, answer_marks,
+                plan_answers, answer_schedule, answer_progress, answer_marks, plan_quick_groups,
                 extra_round,
                 drill_words, is_technical,
                 item_schedule, streak)
@@ -39,6 +39,7 @@ transcriber = Transcriber(Config)
 judge = Judge(Config)
 deck = cards_mod.Deck(Config.CARDS_DIR)
 bank = questions_mod.Bank(Config.BEHAVIOURAL_FILE, Config.QUESTIONS_FILE)
+quick_bank = questions_mod.QuickBank(Config.QUICK_FILE)
 app.logger.setLevel(logging.INFO)
 speaker = Speaker(Config, app.logger)
 
@@ -50,7 +51,7 @@ _spoken_corrections = set()
 def can_speak(text):
     """Only the content (and what the judge just wrote) is ever sent to the voice."""
     sp = _content_cache["speakable"]
-    return text in sp or text.lower() in sp or text in _spoken_corrections or text in bank.texts()
+    return text in sp or text.lower() in sp or text in _spoken_corrections or text in bank.texts() or text in quick_bank.texts()
 
 
 def _interaction():
@@ -268,14 +269,55 @@ def api_next():
         app.logger.warning("level 4 questions skipped: %s", "; ".join(bank.problems))
     answer = [{**q, "part": part, "hint": questions_mod.hint(q), "stage": (sched.get(q["id"]) or {}).get("stage", 0)}
               for q, part in plan_answers(qs, sched, store.today())]
+    quick_groups = quick_bank.groups()
+    quick_rows = store.answer_rows("quick")
+    quick_options, remaining = [], list(quick_groups)
+    for _ in range(3):
+        picked = plan_quick_groups(remaining, quick_rows, store.today())
+        if not picked:
+            break
+        quick_options.append({"id": picked[0]["group"], "title": picked[0]["group_title"],
+                              "part": picked[0]["part"], "questions": picked})
+        remaining = [g for g in remaining if g["id"] != picked[0]["group"]]
+    quick = ({**quick_options[0], "options": quick_options} if quick_options else None)
     return jsonify(**plan, talk=talk, talk_progress=talk_progress(cards, talk_stats),
                    answer=answer, answer_progress=answer_progress(qs, sched),
+                   quick=quick, quick_progress={"total": len(quick_groups), "started": sum(1 for g in quick_groups if any(r["ref"] in {q["id"] for q in g["questions"]} for r in quick_rows))},
                    day=store.today().isoformat(), done=store.today() in store.done_days())
 
 
 def recall_state(items):
     from db import Recall
     return Recall(store.recall_stats(), {i["id"]: len(i["cards"]) for i in items})
+
+
+def quick_marks(qid, redo):
+    """The Part 1 language focus is at most two marks across the whole topic group."""
+    question = quick_bank.get(qid)
+    if not question:
+        return []
+    group = next(g for g in quick_bank.groups() if g["id"] == question["group"])
+    ids = [q["id"] for q in group["questions"]]
+    today = store.today().isoformat()
+    rows = store.answer_rows("quick")
+    dates = sorted({r["day"] for r in rows if r["ref"] in ids and r["try_no"] == 1 and r.get("verdict")})
+    complete_dates = [d for d in dates if all(any(r["ref"] == ref and r["day"] == d and r["try_no"] == 1 and r.get("verdict") for r in rows)
+                                               for ref in ids)]
+    day = today if redo else next((d for d in reversed(complete_dates) if d < today), None)
+    if day is None:
+        return []
+    marks = []
+    for ref in ids:
+        row = next((r for r in rows if r["ref"] == ref and r["day"] == day and r["try_no"] == 1 and r.get("verdict")), None)
+        try:
+            verdict = json.loads(row["verdict"]) if row else {}
+        except (TypeError, ValueError):
+            verdict = {}
+        marks.extend({"qid": ref, "said": m.get("said", ""), "better": m["better"]}
+                     for m in verdict.get("suggestions", []) if m.get("better"))
+        if len(marks) >= 2:
+            break
+    return [{"said": m["said"], "better": m["better"]} for m in marks[:2] if m["qid"] == qid]
 
 
 @app.route("/api/recall-attempts", methods=["POST"])
@@ -655,6 +697,11 @@ def api_answer_attempt():
         if item is None:
             return jsonify(error="unknown question"), 400
         reference = " ".join([item["text"], *item["points"]])
+    elif kind == "quick":
+        item = quick_bank.get(form.get("ref") or "")
+        if item is None:
+            return jsonify(error="unknown quick question"), 400
+        reference = item["text"]
     else:
         return jsonify(error="unknown kind"), 400
     try:
@@ -673,13 +720,16 @@ def api_answer_attempt():
         metrics = {"answer_s": num("answer_s"), "speech_s": num("speech_s"), "pauses": num("pauses", int),
                    "long_pauses": num("long_pauses", int), "longest_pause_s": num("longest_pause_s")}
         extra = {}
-        if kind == "answer":
+        if kind in ("answer", "quick"):
             extra = {"listens": num("listens", int, 50) or 0, "text_shown": int(form.get("text_shown") == "1")}
+        if kind == "quick":
+            extra["reaction_s"] = num("reaction_s", high=120)
     except (TypeError, ValueError):
         return jsonify(error="bad attempt"), 400
 
     f = request.files.get("audio")
     blob, mime, filename = None, None, None
+    missed_quick = kind == "quick" and form.get("missed") == "1"
     if f is not None:
         mime = (f.mimetype or "").split(";")[0].strip().lower()
         ext = _AUDIO_TYPES.get(mime)
@@ -709,15 +759,31 @@ def api_answer_attempt():
 
     marks, first_speech_s = [], None
     if kind == "answer":
-        marks, first_speech_s = answer_marks(store.answer_rows("answer"), item["id"], store.today(), redo=try_no == 2)
+        marks, first_speech_s = answer_marks(store.answer_rows(kind), item["id"], store.today(), redo=try_no == 2)
+    elif kind == "quick":
+        marks = quick_marks(item["id"], redo=try_no == 2)
+        if form.get("marks"):
+            try:
+                supplied = json.loads(form["marks"])
+                if isinstance(supplied, list) and all(isinstance(m, dict) and m.get("better") for m in supplied):
+                    marks = [{"said": str(m.get("said", ""))[:300], "better": str(m["better"])[:300]} for m in supplied[:2]]
+            except (TypeError, ValueError):
+                return jsonify(error="bad marks"), 400
     verdict, passed, content_ok, judge_ms = None, None, None, None
-    if transcript and judge.enabled:
+    if missed_quick:
+        verdict, passed, content_ok = {"content_ok": False, "content_note": "可能没听懂", "overall": "",
+                                       "corrected": "", "suggestions": [], "fixed": []}, False, False
+    elif transcript and judge.enabled:
         started = time.monotonic()
         try:
             if kind == "talk":
                 verdict = judge.judge_talk(item, transcript)
                 content_ok = sum(verdict["points"]) >= TALK_MIN_POINTS
                 passed = answer_passed(try_no, hint, content_ok, speech_s, TALK_MIN_SPEECH_S)
+            elif kind == "quick":
+                verdict = judge.judge_quick(item, transcript, marks)
+                content_ok = verdict["content_ok"]
+                passed = try_no == 1 and bool(content_ok) and not verdict.get("suggestions") and not marks
             elif try_no == 2:
                 verdict = judge.judge_redo(item, transcript, marks) if marks else {"fixed": [], "note": ""}
                 passed = False                       # a second answer is practice
@@ -738,7 +804,7 @@ def api_answer_attempt():
         error = error or "没有转写"
     else:
         error = "没有配置 OpenAI，没法判断"
-    min_speech_s = TALK_MIN_SPEECH_S if kind == "talk" else ANSWER_MIN_SPEECH_S
+    min_speech_s = TALK_MIN_SPEECH_S if kind == "talk" else (0 if kind == "quick" else ANSWER_MIN_SPEECH_S)
     store.add_answer(
         kind=kind, ref=item["id"], try_no=try_no, hint=hint, **metrics, **extra, words=words,
         completed=int(speech_s >= min_speech_s), transcript=transcript, filename=filename, mime=mime,
@@ -751,7 +817,7 @@ def api_answer_attempt():
     out = dict(ok=True, passed=passed, judge=verdict, error=error, transcript=transcript, min_speech_s=min_speech_s)
     if kind == "talk":
         out["min_points"] = TALK_MIN_POINTS
-    else:
+    elif kind in ("answer", "quick"):
         out.update(marks=marks, first_speech_s=first_speech_s)
     return jsonify(**out)
 

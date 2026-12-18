@@ -40,6 +40,7 @@ class Config:
     # Level 4 questions (docs/UNITS.md, section 18): behavioural ones in the repository,
     # system design ones in the private content folder (skipped when missing).
     BEHAVIOURAL_FILE = _path("BEHAVIOURAL_FILE", "builtin/behavioural.md")
+    QUICK_FILE = _path("QUICK_FILE", "builtin/quick.md")
     QUESTIONS_FILE = _path("QUESTIONS_FILE", "content/questions.md")
     DATABASE = _path("DATABASE", "data/dicta.db")
     AUDIO_DIR = _path("AUDIO_DIR", "data/audio")

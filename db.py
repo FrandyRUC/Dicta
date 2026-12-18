@@ -123,7 +123,8 @@ CREATE TABLE IF NOT EXISTS answer_attempts (
     content_ok INTEGER,          -- the content passed (points, or the core of the question)
     verdict TEXT,                -- the judge's whole reply, JSON
     passed INTEGER,              -- NULL when it could not be judged
-    judge_ms INTEGER
+    judge_ms INTEGER,
+    reaction_s REAL              -- Part 1: question end to first voice
 );
 CREATE INDEX IF NOT EXISTS idx_answer_ref ON answer_attempts(kind, ref);
 CREATE TABLE IF NOT EXISTS recordings (
@@ -200,6 +201,9 @@ class Store:
         path.parent.mkdir(parents=True, exist_ok=True)
         with self._conn() as conn:
             conn.executescript(SCHEMA)
+            cols = {r["name"] for r in conn.execute("PRAGMA table_info(answer_attempts)")}
+            if "reaction_s" not in cols:
+                conn.execute("ALTER TABLE answer_attempts ADD COLUMN reaction_s REAL")
             # added later: the text the recogniser heard, for checking scores
             for table in ("attempts", "word_attempts"):
                 cols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
@@ -250,7 +254,7 @@ class Store:
 
     _ANSWER_FIELDS = ("kind", "ref", "try_no", "hint", "listens", "text_shown", "answer_s", "speech_s",
                       "pauses", "long_pauses", "longest_pause_s", "words", "completed", "transcript",
-                      "filename", "mime", "points", "content_ok", "verdict", "passed", "judge_ms")
+                      "filename", "mime", "points", "content_ok", "verdict", "passed", "judge_ms", "reaction_s")
 
     def add_answer(self, **fields):
         now = self.now()
@@ -1072,3 +1076,48 @@ def answer_marks(rows, ref, today, redo):
         return ([{"said": m.get("said", ""), "better": m["better"]} for m in v.get("suggestions") or [] if m.get("better")],
                 r.get("speech_s"))
     return [], None
+
+
+def plan_quick_groups(groups, rows, today):
+    """Pick one four-question Part 1 topic; retests are scheduled for the whole group."""
+    iso = _day(today).isoformat()
+    attempts = {}
+    for r in rows:
+        attempts.setdefault(r["ref"], []).append(r)
+    states = {}
+    for group in groups:
+        ids = {q["id"] for q in group["questions"]}
+        dates = sorted({r["day"] for qid in ids for r in attempts.get(qid, [])
+                        if r["try_no"] == 1 and r.get("verdict")})
+        state = {"stage": 0, "due": None, "tried_today": False, "learned": False, "failed": False}
+        for index, day in enumerate(dates):
+            by_id = {}
+            for qid in ids:
+                for r in attempts.get(qid, []):
+                    if r["day"] == day and r["try_no"] == 1 and r.get("verdict"):
+                        by_id[qid] = r
+            if len(by_id) != len(ids):
+                continue
+            verdicts = [_verdict(r) or {} for r in by_id.values()]
+            success = all(v.get("content_ok") and all(v.get("fixed", [])) for v in verdicts)
+            if state["stage"] == 0:
+                state["stage"] = 1
+                state["failed"] = not success
+            else:
+                state["stage"] = state["stage"] + 1 if success else 1
+                state["failed"] = not success
+            state["learned"] = state["stage"] > 2
+            state["due"] = None if state["learned"] else (
+                _day(day) + timedelta(days=3 if state["stage"] == 1 else 14)).isoformat()
+        state["tried_today"] = any(r["day"] == iso for qid in ids for r in attempts.get(qid, []))
+        states[group["id"]] = state
+    due = [g for g in groups if (s := states[g["id"]])["stage"] and not s["learned"]
+           and not s["tried_today"] and s["due"] and s["due"] <= iso]
+    due.sort(key=lambda g: (not states[g["id"]]["failed"], states[g["id"]]["due"]))
+    fresh = [g for g in groups if not states[g["id"]]["stage"] and not states[g["id"]]["tried_today"]]
+    chosen = (due or fresh)
+    if not chosen:
+        return []
+    g = chosen[0]
+    part = "retest" if states[g["id"]]["stage"] else "new"
+    return [{**q, "part": part, "stage": states[g["id"]]["stage"]} for q in g["questions"]]
