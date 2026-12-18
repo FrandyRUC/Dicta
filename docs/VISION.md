@@ -6,6 +6,10 @@ One page. The full earlier version is in `archive/VISION-v1.2.md`. Rules and pas
 
 Help an experienced engineer whose English is a second language hold a real technical interview in English: understand the question at natural speed, start speaking quickly, explain real work clearly, and handle follow-ups. The target is spoken English good enough for work (around CEFR C1), not perfect English.
 
+## Product structure
+
+The product areas are Courses, Practice, Mock Interview, and Progress. Practice is the immediate priority: its question bank is organized by Topic (Behavioural, Recommendation Systems, ML System Design, ML/AI Fundamentals, Project Deep Dive) and Practice Type (Part 1 Quick Questions, Part 2 Full Answer). Mock Interview is a short simulation with Part 1, Part 2, Part 3 follow-ups grounded in the learner's answer, and one report. Courses remain deferred; Progress should show only trustworthy evidence.
+
 ## What daily practice is
 
 One line, about 12–15 minutes:
@@ -27,8 +31,8 @@ Everything else (shadowing sentences, recall, problem words) is a repair tool or
 
 ## Test
 
-A 10–15 minute session on one topic (quick questions, a long answer, follow-ups) measures progress. It is planned to run weekly; until it is built, three fixed baseline questions are recorded about every four weeks.
+A 10–15 minute Mini Mock (Part 1 quick questions, a Part 2 full answer, and Part 3 follow-ups based on the learner's answer) measures performance in context and ends with one consolidated report. The existing weekly test is the recurring schedule for this same flow, not a separate testing product. Until Mini Mock is implemented, three fixed baseline questions are recorded about every four weeks.
 
 ## Not doing
 
-Full 45–60 minute mock interviews, scenarios beyond interviews (meetings, social), real-time conversation, a single total score.
+Full 45–60 minute mock interviews in the first release, scenarios beyond interviews (meetings, social), real-time conversation, a single total score.
