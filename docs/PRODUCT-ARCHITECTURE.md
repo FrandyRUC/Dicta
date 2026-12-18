@@ -1,4 +1,4 @@
-# Dicta — Product Architecture Proposal
+# Dicta — Product Architecture
 
 Status: agreed product direction; implementation is staged. This document defines the product architecture, while docs/UNITS.md remains the source of truth for detailed exercise mechanics and pass criteria.
 
