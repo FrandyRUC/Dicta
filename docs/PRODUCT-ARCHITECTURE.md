@@ -10,7 +10,7 @@ Dicta is a personal AI-powered spoken-English training system for technical prof
 - **Current-stage goal:** improve technical interview English so the learner can understand interview questions at natural speed, respond promptly, explain real experience clearly, and handle follow-up questions.
 - **Current user:** one learner (the product owner). Optimize for this learner's real progress, not for multi-user onboarding, monetization, or generalized market coverage.
 
-The first release should focus on interview English for ML Engineer, AI Engineer, and recommendation-systems roles. This is a deliberate starting scope, not a permanent product boundary.
+The first release should focus on interview English for ML Engineer, AI Engineer, and recommendation-systems roles. This is a deliberate starting scope, not a permanent product boundary. The question bank is **personalized for the current learner**, based on their target roles, actual work history, projects, strengths, and observed language gaps. It is not intended to be a generic public question bank at this stage. Broader question-bank design and validation with other people can happen later, if and when Dicta expands beyond its current single user.
 
 ## 2. Product principles
 
@@ -28,8 +28,8 @@ The product may use four top-level areas, inspired by the clear separation in st
 
 | Area | Purpose | Current-stage contents |
 |---|---|---|
-| **Courses** | A guided curriculum that explains what to learn and in what order | Interview foundations, behavioural interviews, ML/AI fundamentals, recommendation systems, ML system design, project deep dives |
-| **Practice** | Short, repeatable exercises for specific skills | Quick listening questions, full spoken answers, repair, expression/sentence library, spaced retests |
+| **Courses** | A guided curriculum that explains what to learn and in what order | A personalized path through interview foundations, behavioural interviews, ML/AI fundamentals, recommendation systems, ML system design, and the learner's own project deep dives |
+| **Practice** | Short, repeatable exercises for specific skills | The learner's personalized question bank, quick listening questions, full spoken answers, repair, expression/sentence library, and spaced retests |
 | **Mock Interview** | Measure performance in a more realistic interview flow | A complete session with interviewer-led questions and follow-ups; initially built from existing Part 1/Part 2/Part 3 designs |
 | **Progress** | Show what has improved and what still needs work | Learning history, due retests, response time, recurring language issues, periodic assessment and trends |
 
@@ -41,7 +41,7 @@ The four areas must have distinct jobs:
 
 ## 4. Current-stage curriculum
 
-Start narrow and go deep. The initial curriculum is for technical interviews, especially ML/AI and recommendation-systems roles.
+Start narrow and go deep. The initial curriculum and question bank are personalized for this learner's technical interview goals, especially ML/AI and recommendation-systems roles. Questions should be selected and adapted around the learner's target job descriptions, real projects, experience, and current weaknesses—not treated as a fixed universal syllabus. The topic list below is an organizing framework; the actual questions and their priority should be chosen for the learner.
 
 1. **Interview communication foundations**
    - Clarifying a question, buying thinking time, structuring an answer, checking alignment, correcting oneself, and acknowledging uncertainty.
@@ -56,7 +56,7 @@ Start narrow and go deep. The initial curriculum is for technical interviews, es
 6. **Project deep dives**
    - Explain the learner's own work, defend decisions, quantify impact where evidence exists, and handle increasingly specific follow-ups.
 
-Each course can later contain modules and practice units. A unit may include a listening prompt, an interview question, useful expressions, a speaking task, feedback criteria, and follow-up questions. The exact content schema should be designed separately before implementation.
+Each course can later contain modules and practice units. A unit may include a listening prompt, an interview question, useful expressions, a speaking task, feedback criteria, and follow-up questions. For the current single-user version, the question bank should be curated and refined around the learner's personal goals and real experience. The learner may add, edit, prioritize, or retire questions as their job-search focus changes. Do not spend time designing a generic multi-user content marketplace or standardized question taxonomy yet. The exact content schema should be designed separately before implementation.
 
 ## 5. How existing Dicta capabilities fit
 
@@ -104,6 +104,7 @@ These are future curriculum domains, not current implementation requirements.
 ## 8. Explicit non-goals for the current stage
 
 - Multi-user accounts, teams, social features, or public course marketplaces
+- A generic question bank intended to serve every technical candidate; the current bank is personal and tailored to the product owner
 - Subscription, payment, or monetization features
 - Writing courses
 - General English for every learner profile
@@ -124,6 +125,7 @@ These are future curriculum domains, not current implementation requirements.
 
 - Whether the four proposed areas should be four persistent tabs or a smaller navigation structure.
 - The first course/module hierarchy and the order of topics.
+- How the learner's personal question bank is curated, updated, and connected to courses and practice sessions.
 - How a course unit maps to existing question records and practice scheduling.
 - Which assessment dimensions can be measured reliably with current Azure/OpenAI integrations.
 - What the first end-to-end mock interview should include and how long it should take.
