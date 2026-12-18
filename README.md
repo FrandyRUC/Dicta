@@ -1,5 +1,7 @@
 # Dicta
 
+> **Current implementation note:** this README describes the app as it exists today, including its transitional home-page shortcuts. The agreed target navigation and development priorities are documented in [Product Architecture](docs/PRODUCT-ARCHITECTURE.md); detailed learning mechanics are in [UNITS](docs/UNITS.md).
+
 Practise answering interview questions out loud in English, a little every day.
 
 Dicta plays an interview question, records your answer, and shows what to fix on
