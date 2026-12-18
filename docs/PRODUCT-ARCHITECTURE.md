@@ -1,6 +1,6 @@
 # Dicta — Product Architecture Proposal
 
-Status: proposal for discussion; no application code changes are included in this iteration.
+Status: agreed product direction; implementation is staged. This document defines the product architecture, while docs/UNITS.md remains the source of truth for detailed exercise mechanics and pass criteria.
 
 ## 1. Product definition
 
@@ -27,47 +27,52 @@ The first release should focus on interview English for ML Engineer, AI Engineer
 
 - **Web first:** the current product is a desktop-friendly web application. The first-stage design and implementation should optimize for the web; a dedicated mobile app is a later consideration, not a current requirement.
 - **Responsive where practical:** the web experience should remain usable on a phone browser, but do not let native-app requirements drive current architecture.
-- **Home page:** the agreed starting page follows a learning-app dashboard pattern: personal learning status at the top, today's recommended learning plan as the primary focus, then course progress and recent practice history. The main action should make it immediately clear what to do next. The dashboard should show a compact snapshot of learning status, a clear daily action, progress through the current interview-learning path, and recent activity. Illustrative status metrics may include a learning streak, recent skill scores, and practice time, but only show metrics that are reliable and useful.
+- **Navigation:** use four product areas: Courses, Practice, Mock Interview, and Progress. Courses may retain a visible entry and lightweight page shell, but course content and curriculum functionality are deferred. The first implementation priority is to make the Practice question-to-feedback-to-improvement loop reliable, then build Mini Mock on top of it.
+- **Home page:** provide a clear starting point into Practice and Mini Mock, with concise learning status and recent activity where supported by real data. Do not make a new adaptive 20–30-minute daily session the centre of the product before the core practice and mock flows are proven.
 
-## 4. Home page and daily learning plan
+## 4. Product areas and navigation
 
-The home page's primary job is to answer two questions immediately: **How am I progressing?** and **What should I do today?** Keep the layout focused rather than turning it into a dense analytics dashboard.
+The top-level navigation has four areas. Their jobs must remain distinct:
 
-Recommended hierarchy:
-1. **Personal learning status:** a compact overview of meaningful recent progress. Potential indicators include learning streak, selected skill scores, and practice time; do not display vanity metrics or unreliable measurements.
-2. **Today's Learning:** the most prominent section, with a short explanation of why these activities were selected and a clear start action.
-3. **My Learning Path:** current course/path and completion progress, so the learner can see the broader direction.
-4. **Recent Activity:** a small record of recent practice and results, with a way to revisit relevant feedback.
-
-### Daily plan rules
-
-- **Default duration:** design the daily plan for approximately **20–30 minutes**. This is a default target, not a hard limit. The learner can finish early or continue with extra practice.
-- **Retest first:** include due spaced-repetition reviews (including the existing 3-day and 2-week retests) when they are due.
-- **Target current weaknesses:** use recent practice and assessment evidence to select focused listening or speaking exercises for the learner's weakest meaningful dimensions.
-- **Maintain course continuity:** include the next useful course activity when it supports the learner's current stage and does not displace higher-priority review.
-- **Stay aligned with interview goals:** prioritize material relevant to the learner's target ML Engineer, AI Engineer, and recommendation-systems roles, including personal project deep dives.
-- **Explain the recommendation:** make it understandable why an activity is in today's plan (for example, due retest, listening weakness, or next course unit).
-- **Allow flexibility:** the learner may complete the recommended plan and stop, or choose to continue with additional practice. Do not make the daily target feel like a mandatory quota.
-
-The plan is adaptive, not a fixed number of questions every day. The system should choose the most useful next activities from due reviews, observed weaknesses, course position, and interview priorities. If there is insufficient evidence to personalize a recommendation, use the next sensible course activity rather than pretending to know the learner's weakness. Keep the plan psychologically manageable: prioritize a small number of meaningful activities, communicate that 20–30 minutes is a helpful target rather than an obligation, and make it easy to pause, stop early, or continue with optional practice without guilt.
-
-## 5. Proposed top-level information architecture
-
-The product may use four top-level areas, inspired by the clear separation in structured language-learning products. These are proposed destinations, not a request to implement four new pages immediately.
-
-| Area | Purpose | Current-stage contents |
+| Area | Purpose | First-stage scope |
 |---|---|---|
-| **Courses** | A guided curriculum that explains what to learn and in what order | A personalized path through interview foundations, behavioural interviews, ML/AI fundamentals, recommendation systems, ML system design, and the learner's own project deep dives |
-| **Practice** | Short, repeatable exercises for specific skills | The learner's personalized question bank, quick listening questions, full spoken answers, repair, expression/sentence library, and spaced retests |
-| **Mock Interview** | Measure performance in a more realistic interview flow | A complete session with interviewer-led questions and follow-ups; initially built from existing Part 1/Part 2/Part 3 designs |
-| **Progress** | Show what has improved and what still needs work | Learning history, due retests, response time, recurring language issues, periodic assessment and trends |
+| **Courses** | Explain what to learn and in what order | Keep the navigation entry and existing page shell where practical. Defer building course content, curriculum progression, and course-management features. |
+| **Practice** | Train a specific skill using the question bank | Core priority: browse/select a question or practice set, answer, receive focused feedback, repair, retry, and retain the result for spaced retesting. |
+| **Mock Interview** | Check performance in a realistic sequence | Build a **Mini Mock**: Part 1 quick questions + a Part 2 full answer + interviewer follow-up questions (Part 3). It should feel like one continuous interview, with consolidated feedback/reporting after the session. |
+| **Progress** | Understand what has improved and what needs work | Show trustworthy practice history, retest outcomes, and mock reports. Avoid unsupported aggregate scores. |
 
-The four areas must have distinct jobs:
-- Courses answer: **What should I learn?**
-- Practice answers: **What skill should I train now?**
-- Mock Interview answers: **How do I perform in a realistic interview?**
-- Progress answers: **Am I improving, and what is holding me back?**
+### Practice: training, not testing
 
+Practice is the question-bank experience. The learner can work on a particular question type, topic, or skill, and benefit from coaching during the process.
+
+- **Part 1 — Quick Questions:** short, natural-speed questions; concise spoken responses; response latency and listening comprehension matter.
+- **Part 2 — Full Answer:** one interview question answered in a structured, sustained response.
+- The answer loop is: listen to the question → respond → receive focused feedback → repair the most important issue(s) → answer again → schedule/revisit for retest.
+- Practice may expose question-bank filters or curated sets by topic and question type. Keep selection simple; the app should still help the learner choose what to practise.
+- Practice is allowed to pause, replay, reveal a hint where the exercise design permits it, repair, and retry. These are learning aids, not test conditions.
+
+### Mock Interview: assessment in context
+
+Mini Mock is not merely two practice buttons combined. It is a coherent, lightly structured interview simulation:
+
+1. A Part 1 segment with a small sequence of quick questions.
+2. A Part 2 segment with one full answer.
+3. Part 3 follow-ups generated from the learner's actual answer, probing a concrete claim, decision, trade-off, result, or unclear point.
+4. A consolidated session report after the interview sequence.
+
+During Mini Mock, avoid interrupting the learner with coaching after every answer. Preserve the interview flow and provide the main feedback after the session. Follow-ups should be grounded in what the learner actually said; never invent personal experience or ask about details not present in the answer. The existing Part 3 follow-up design in docs/UNITS.md section 36 remains the detailed reference.
+
+The first Mini Mock can remain short (the existing 10–15-minute test-session concept) rather than attempting a 45–60-minute full interview. A longer mock is a later possibility, not a first-stage requirement.
+
+### Courses: visible, but deferred
+
+Keep Courses in the navigation so the product has a coherent long-term structure. In the current stage it can be a lightweight placeholder or existing shell. Do not block Practice or Mini Mock on designing a complete curriculum, course progress model, or course authoring system.
+
+### Home page
+
+The home page should orient the learner and provide clear routes into Practice and Mini Mock. It may show concise status and recent activity only when supported by existing reliable data. It should not invent course progress or skill scores, and it should not force a daily quota.
+
+The previously discussed **20–30 minutes** is a flexible suggested daily learning window, not a fixed session length or a requirement that every day must contain a prescribed adaptive plan. Existing practice options may be shorter; the learner can choose to continue. Do not build a new scheduler just to fill the time.
 ## 6. Current-stage curriculum
 
 Start narrow and go deep. The initial curriculum and question bank are personalized for this learner's technical interview goals, especially ML/AI and recommendation-systems roles. Questions should be selected and adapted around the learner's target job descriptions, real projects, experience, and current weaknesses—not treated as a fixed universal syllabus. The topic list below is an organizing framework; the actual questions and their priority should be chosen for the learner.
@@ -101,7 +106,7 @@ Do not discard the existing training engine. Reposition it under the proposed in
 | Sentence/expression library | Practice | Optional supporting material, not a competing daily workflow |
 | Baseline/weekly assessment | Progress | Periodic measurement, not daily scoring |
 
-The current simplified daily flow and its three entry options should remain intact while the learner validates them in real use. This proposal does not authorize replacing the current flow before that validation.
+The existing Part 1 and Part 2 exercise mechanics should be reused where appropriate, but the product navigation should distinguish Practice from Mock Interview. The current home-page shortcuts are implementation-era entry points, not the final information architecture. Do not treat the old 'both' shortcut as the definition of Mini Mock until Part 3 follow-ups and a consolidated report are included.
 
 ## 8. Progress and assessment
 
@@ -145,22 +150,23 @@ These are future curriculum domains, not current implementation requirements.
 
 ## 11. Suggested sequence
 
-1. Continue using the current simplified app and validate the daily flow, repair step, and question quality.
-2. Use those observations to refine the current interview-practice experience.
-3. Design and validate the weekly assessment.
-4. Introduce the guided course structure around the content and skills already being practised.
-5. Build a realistic mock-interview experience with follow-ups and a useful report.
-6. Expand to workplace communication only when the interview stage is delivering clear value.
+1. **Practice end-to-end:** refine the question-bank experience and make the answer → focused feedback → repair → retry → retest loop reliable for Part 1 and Part 2.
+2. **Mini Mock:** connect Part 1 + Part 2 + answer-grounded Part 3 follow-ups into one continuous 10–15-minute interview simulation, followed by a consolidated report.
+3. **Progress:** surface trustworthy practice and Mini Mock outcomes so the learner can see retained improvement.
+4. **Courses:** keep the navigation/page shell, then build the curriculum when the practice and mock workflows demonstrate what course structure is actually needed.
+5. Expand to workplace communication only when the interview stage is delivering clear value.
 
 ## 12. Decisions still to make before implementation
 
-- Exact web navigation and whether the four proposed areas should be four persistent tabs or a smaller navigation structure.
-- The exact visual treatment and data definitions for home-page status metrics; only trustworthy, useful indicators should be shown.
+- Exact visual treatment of the four navigation areas and the lightweight Courses placeholder.
+- The question-bank browsing and selection experience for Practice.
+- The precise Mini Mock question counts, timing, follow-up depth, and consolidated report format.
+- Which existing home-page status metrics are reliable enough to show.
 - The scoring rubric for each 0–100 dimension, how to keep scores comparable over time, and whether to include a secondary overall score.
 - The first course/module hierarchy and the order of topics.
 - How the learner's personal question bank is curated, updated, and connected to courses and practice sessions.
 - How a course unit maps to existing question records and practice scheduling.
 - Which assessment dimensions can be measured reliably with current Azure/OpenAI integrations.
-- What the first end-to-end mock interview should include and how long it should take.
+- Which existing Part 3 follow-up mechanics can be reused directly in Mini Mock, and what session-level orchestration is still missing.
 
 These decisions should be discussed and recorded before changing application code. The existing repository working agreement remains in force: update the relevant design document first, get the user's confirmation, then implement on a branch and open a PR for the user to merge.
