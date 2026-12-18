@@ -105,6 +105,9 @@ def parse_design(text):
             elif field == "主题":
                 if f.group(2) in TOPICS:
                     q["topic"] = f.group(2)
+                else:
+                    q["topic_error"] = True
+                    problems.append(f"{q['id']}: 未知主题 {f.group(2)}")
             continue
         p = _POINT.match(line)
         if p and field == "要点":
@@ -113,6 +116,8 @@ def parse_design(text):
     for q in qs:
         if not _ID.match(q["id"]) or q["id"] in seen:
             problems.append(f"{q['id']}: 编号不能用或者重复")
+        elif q.get("topic_error"):
+            continue
         elif not q["text"]:
             problems.append(f"{q['id']}: 没写问题")
         elif len(q["points"]) != POINTS:
