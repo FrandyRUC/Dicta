@@ -727,6 +727,8 @@ def api_answer_attempt():
                 passed = answer_passed(try_no, hint, content_ok, speech_s, ANSWER_MIN_SPEECH_S)
                 for m in verdict["suggestions"]:     # the better versions can be listened to
                     _spoken_corrections.add(m["better"])
+                if verdict.get("corrected"):         # and so can the whole corrected answer
+                    _spoken_corrections.add(verdict["corrected"])
             judge_ms = round((time.monotonic() - started) * 1000)
         except Exception as exc:          # never lose the try: it is saved as practice
             app.logger.warning("%s judge failed: %s", kind, exc)

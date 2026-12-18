@@ -259,6 +259,8 @@ Reply with one JSON object only, no code fences:
    behavioural: true when he answered what was asked and made the situation, what he himself did, and the result clear.
  "points": design with POINTS: one true/false per POINT, in order (true when the idea came across, in any words); otherwise [],
  "content_note": ONE short sentence in Simplified Chinese on the content: what was missing or unclear, or that it was fine. Do not pick at fine technical detail.
+ "overall": one or two short sentences in Simplified Chinese on the English of the answer as a whole: what most needs to change overall (for example structure, linking the steps, tense, too much filler), or that it was fine.
+ "corrected": the whole of SAID with the fewest changes that make it clear, correct, natural spoken English. Fix every real error, not only the ones in "suggestions", but keep his words, his order and his structure wherever they are fine; do not polish what is already fine. Never add facts, numbers or experience he did not say. Keep filler words out.
  "suggestions": at most 2 changes to his English, the ones that would help most in an interview. Pick them in this order:
    1. what stops him being understood: the meaning is unclear, or the answer loses its structure so a listener cannot follow which step he is on;
    2. what an interviewer would notice: a missing trade-off or result, a sentence that goes round in circles, a lot of filler;
@@ -266,7 +268,7 @@ Reply with one JSON object only, no code fences:
    Leave grammar slips that do not affect the meaning alone, unless the same slip comes up again and again.
    Mention pronunciation only when a word in SAID looks misrecognised in a way that changes the meaning (then the better version uses the word he meant).
    Each item is {"said": the exact words from SAID the change is about, a short stretch copied from SAID, not the whole answer,
-                 "better": the same stretch with the fewest changes that make it clear, correct, natural spoken English. Keep his words and structure wherever they are fine. Never add facts, numbers or experience he did not say.
+                 "better": the same stretch with the fewest changes that make it clear, correct, natural spoken English, as it reads in "corrected". Keep his words and structure wherever they are fine. Never add facts, numbers or experience he did not say.
                  "why": a short note in Simplified Chinese}
    [] when nothing is worth changing.
  "fixed": one true/false per MARK, in order: true when, in SAID, he now gets across what BETTER says, clearly and correctly (other words are fine), or no longer makes that mistake; false when he makes the same mistake again or leaves the idea out. [] when there are no MARKS.}
@@ -334,7 +336,9 @@ def parse_answer_reply(text, n_points, n_marks):
             out.append({"column": "language", "said": str(s.get("said") or "").strip()[:300],
                         "better": better, "why": str(s.get("why") or "").strip()[:200]})
     return {"content_ok": ok, "points": points, "fixed": fixed,
-            "content_note": str(data.get("content_note") or "").strip()[:200], "suggestions": out[:2]}
+            "content_note": str(data.get("content_note") or "").strip()[:200],
+            "overall": str(data.get("overall") or "").strip()[:300],
+            "corrected": str(data.get("corrected") or "").strip()[:4000], "suggestions": out[:2]}
 
 
 def parse_redo_reply(text, n_marks):

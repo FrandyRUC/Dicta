@@ -114,6 +114,9 @@ def test_parse_answer_reply():
                              ' {"better": "y"}], "fixed": [true]}\n```', 3, 1)
     assert out["content_ok"] is True and out["points"] == [1, 0, 1] and out["fixed"] == [1]
     assert len(out["suggestions"]) == 2 and out["suggestions"][0]["column"] == "language"
+    assert out["overall"] == "" and out["corrected"] == ""        # optional: missing is fine
+    full = parse_answer_reply('{"content_ok": true, "overall": "时态要统一", "corrected": "We used a two-tower model."}', 0, 0)
+    assert (full["overall"], full["corrected"]) == ("时态要统一", "We used a two-tower model.")
     assert parse_answer_reply('{"content_ok": false, "suggestions": []}', 0, 0)["points"] == []
     assert parse_redo_reply('{"fixed": [false, true], "note": "改了一处"}', 2) == {"fixed": [0, 1], "note": "改了一处"}
 
@@ -183,6 +186,7 @@ def test_the_loop_answer_redo_retest(client, monkeypatch):
     def judge_answer(q, said, marks=()):
         seen["answer_marks"] = list(marks)
         return {"content_ok": True, "points": [], "fixed": [1] * len(marks), "content_note": "答到了",
+                "overall": "整体清楚", "corrected": "We used it.",
                 "suggestions": [{"column": "language", "said": "we use", "better": "we used", "why": "过去时"}]}
 
     def judge_redo(q, said, marks):
@@ -195,6 +199,7 @@ def test_the_loop_answer_redo_retest(client, monkeypatch):
     r = post(c).get_json()
     assert r["passed"] is True and r["marks"] == [] and seen["answer_marks"] == []
     assert app_module.can_speak("we used")            # the better version can be listened to
+    assert app_module.can_speak("We used it.")        # and the whole corrected answer
     r = post(c, try_no="2", speech_s="65").get_json()
     assert r["passed"] is False and r["judge"]["fixed"] == [1] and r["first_speech_s"] == 72.5
     assert seen["redo_marks"] == [{"said": "we use", "better": "we used"}]
