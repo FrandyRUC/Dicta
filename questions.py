@@ -67,7 +67,7 @@ def card_question(card):
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$")
 _BQ_LINE = re.compile(r"^\s*[-*]\s+([A-Za-z]+-\d+)\s+(.+?)\s*$")   # "- bq-01 The question"
 _HEADING = re.compile(r"^##\s+(\S+)\s*$")
-_FIELD = re.compile(r"^\s*[-*]\s*(问题|要点)\s*[:：]\s*(.*?)\s*$")
+_FIELD = re.compile(r"^\s*[-*]\s*(问题|要点|主题)\s*[:：]\s*(.*?)\s*$")
 _POINT = re.compile(r"^\s*\d+[.)]\s+(.+?)\s*$")
 
 
