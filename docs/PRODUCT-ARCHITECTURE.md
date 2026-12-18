@@ -1,0 +1,131 @@
+# Dicta — Product Architecture Proposal
+
+Status: proposal for discussion; no application code changes are included in this iteration.
+
+## 1. Product definition
+
+Dicta is a personal AI-powered spoken-English training system for technical professionals.
+
+- **Long-term goal:** help a technical professional communicate confidently in English throughout their career: interviews, technical meetings, presentations, design discussions, and day-to-day collaboration.
+- **Current-stage goal:** improve technical interview English so the learner can understand interview questions at natural speed, respond promptly, explain real experience clearly, and handle follow-up questions.
+- **Current user:** one learner (the product owner). Optimize for this learner's real progress, not for multi-user onboarding, monetization, or generalized market coverage.
+
+The first release should focus on interview English for ML Engineer, AI Engineer, and recommendation-systems roles. This is a deliberate starting scope, not a permanent product boundary.
+
+## 2. Product principles
+
+1. **Train usable communication, not test-taking tricks.** The goal is to understand and respond in a real conversation, not memorize model answers.
+2. **Speaking and listening come first.** Reading, vocabulary, and shadowing support oral communication; they are not the main outcome.
+3. **Use authentic technical and personal material.** Questions should reflect real role requirements and the learner's actual projects and experience. Never invent experience for the learner.
+4. **Diagnose before assigning more practice.** Use observed mistakes, response latency, retests, and periodic assessments to identify what to practise next.
+5. **Keep feedback actionable.** Daily feedback remains small and focused; avoid overwhelming the learner with scores or corrections.
+6. **One coherent learning path.** The app should make the next useful action obvious without requiring the learner to configure a complicated study plan.
+7. **Expand only when real use justifies it.** Add a capability when the current workflow demonstrates a genuine gap; remove or simplify something when adding complexity.
+
+## 3. Proposed top-level information architecture
+
+The product may use four top-level areas, inspired by the clear separation in structured language-learning products. These are proposed destinations, not a request to implement four new pages immediately.
+
+| Area | Purpose | Current-stage contents |
+|---|---|---|
+| **Courses** | A guided curriculum that explains what to learn and in what order | Interview foundations, behavioural interviews, ML/AI fundamentals, recommendation systems, ML system design, project deep dives |
+| **Practice** | Short, repeatable exercises for specific skills | Quick listening questions, full spoken answers, repair, expression/sentence library, spaced retests |
+| **Mock Interview** | Measure performance in a more realistic interview flow | A complete session with interviewer-led questions and follow-ups; initially built from existing Part 1/Part 2/Part 3 designs |
+| **Progress** | Show what has improved and what still needs work | Learning history, due retests, response time, recurring language issues, periodic assessment and trends |
+
+The four areas must have distinct jobs:
+- Courses answer: **What should I learn?**
+- Practice answers: **What skill should I train now?**
+- Mock Interview answers: **How do I perform in a realistic interview?**
+- Progress answers: **Am I improving, and what is holding me back?**
+
+## 4. Current-stage curriculum
+
+Start narrow and go deep. The initial curriculum is for technical interviews, especially ML/AI and recommendation-systems roles.
+
+1. **Interview communication foundations**
+   - Clarifying a question, buying thinking time, structuring an answer, checking alignment, correcting oneself, and acknowledging uncertainty.
+2. **Behavioural interviews**
+   - Project ownership, difficult decisions, conflict, failure, collaboration, leadership, and impact.
+3. **Machine learning and AI**
+   - Models, training, evaluation, data, deployment, and trade-offs.
+4. **Recommendation systems**
+   - Retrieval, ranking, CTR/CVR, feature engineering, multi-task learning, online serving, experimentation, and system trade-offs.
+5. **ML system design**
+   - Requirements, architecture, data pipelines, model lifecycle, serving, reliability, latency, and evaluation.
+6. **Project deep dives**
+   - Explain the learner's own work, defend decisions, quantify impact where evidence exists, and handle increasingly specific follow-ups.
+
+Each course can later contain modules and practice units. A unit may include a listening prompt, an interview question, useful expressions, a speaking task, feedback criteria, and follow-up questions. The exact content schema should be designed separately before implementation.
+
+## 5. How existing Dicta capabilities fit
+
+Do not discard the existing training engine. Reposition it under the proposed information architecture.
+
+| Existing capability | Proposed home | Role |
+|---|---|---|
+| Part 1 quick questions | Practice; also used in Mock Interview | Listening comprehension, fast response, concise answers |
+| Part 2 full answer | Practice; also used in Mock Interview | Structured 1–2 minute spoken answers |
+| Part 3 follow-ups | Mock Interview initially; selected drills may later appear in Practice | Spontaneous interaction and defending an answer |
+| Repair | Practice, as a step in the answer loop | Fix the most important language issues |
+| Retest (3 days / 2 weeks) | Practice, scheduled by the system | Check whether learning is retained |
+| Sentence/expression library | Practice | Optional supporting material, not a competing daily workflow |
+| Baseline/weekly assessment | Progress | Periodic measurement, not daily scoring |
+
+The current simplified daily flow and its three entry options should remain intact while the learner validates them in real use. This proposal does not authorize replacing the current flow before that validation.
+
+## 6. Progress and assessment
+
+Progress should reflect practical communication ability rather than activity volume alone.
+
+Potential dimensions:
+- **Listening comprehension:** whether the learner understood what the interviewer asked.
+- **Response latency:** time from the end of the question to the first meaningful response.
+- **Fluency:** ability to sustain an answer without excessive word-searching pauses.
+- **Language control:** grammar, vocabulary, pronunciation, and natural phrasing.
+- **Answer quality:** relevance, structure, clarity, and completeness.
+- **Technical accuracy:** correctness of the technical explanation.
+- **Interaction:** ability to clarify, respond to challenges, and handle follow-up questions.
+
+Daily feedback should continue to be concise and focused. More detailed scoring belongs in periodic assessment or mock-interview reports. Do not collapse all dimensions into a single score that hides the learner's weaknesses.
+
+## 7. Long-term expansion
+
+Only after the interview-focused product works well should Dicta expand to:
+
+- Technical meetings and design discussions
+- Project updates and status reporting
+- Technical presentations and demos
+- Cross-team collaboration and stakeholder communication
+- Everyday professional conversations
+
+These are future curriculum domains, not current implementation requirements.
+
+## 8. Explicit non-goals for the current stage
+
+- Multi-user accounts, teams, social features, or public course marketplaces
+- Subscription, payment, or monetization features
+- Writing courses
+- General English for every learner profile
+- A large AI-agent architecture before the core learning loop proves useful
+- Rebuilding the UI solely to resemble another app
+- Adding features without evidence from actual use
+
+## 9. Suggested sequence
+
+1. Continue using the current simplified app and validate the daily flow, repair step, and question quality.
+2. Use those observations to refine the current interview-practice experience.
+3. Design and validate the weekly assessment.
+4. Introduce the guided course structure around the content and skills already being practised.
+5. Build a realistic mock-interview experience with follow-ups and a useful report.
+6. Expand to workplace communication only when the interview stage is delivering clear value.
+
+## 10. Decisions still to make before implementation
+
+- Whether the four proposed areas should be four persistent tabs or a smaller navigation structure.
+- The first course/module hierarchy and the order of topics.
+- How a course unit maps to existing question records and practice scheduling.
+- Which assessment dimensions can be measured reliably with current Azure/OpenAI integrations.
+- What the first end-to-end mock interview should include and how long it should take.
+
+These decisions should be discussed and recorded before changing application code. The existing repository working agreement remains in force: update the relevant design document first, get the user's confirmation, then implement on a branch and open a PR for the user to merge.
