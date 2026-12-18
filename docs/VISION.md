@@ -17,7 +17,7 @@ One line, about 12–15 minutes:
 1. **Quick questions**: a group of four short questions, answered in a sentence or two each.
 2. **One full answer**: one interview question, answered for one to two minutes, then feedback, repair, and one more try.
 
-Questions come in a fixed order with no choosing: due retests first, then questions not yet fixed, then new ones. A question counts as learned only when it is answered well cold, days later.
+From the home-page quick-start flow, the queue prioritizes due retests, then questions not yet fixed, then new ones. The Practice question bank also lets the learner deliberately choose a Topic and Practice Type. A question counts as learned only when it is answered well cold, days later.
 
 Everything else (shadowing sentences, recall, problem words) is a repair tool or a library to open when wanted, not a daily task.
 
