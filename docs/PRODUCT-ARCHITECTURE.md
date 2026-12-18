@@ -22,7 +22,13 @@ The first release should focus on interview English for ML Engineer, AI Engineer
 6. **One coherent learning path.** The app should make the next useful action obvious without requiring the learner to configure a complicated study plan.
 7. **Expand only when real use justifies it.** Add a capability when the current workflow demonstrates a genuine gap; remove or simplify something when adding complexity.
 
-## 3. Proposed top-level information architecture
+## 3. Platform and product experience
+
+- **Web first:** the current product is a desktop-friendly web application. The first-stage design and implementation should optimize for the web; a dedicated mobile app is a later consideration, not a current requirement.
+- **Responsive where practical:** the web experience should remain usable on a phone browser, but do not let native-app requirements drive current architecture.
+- **Home page:** the agreed starting page follows a learning-app dashboard pattern: personal learning status at the top, today's recommended learning plan as the primary focus, then course progress and recent practice history. The main action should make it immediately clear what to do next.
+
+## 4. Proposed top-level information architecture
 
 The product may use four top-level areas, inspired by the clear separation in structured language-learning products. These are proposed destinations, not a request to implement four new pages immediately.
 
@@ -39,7 +45,7 @@ The four areas must have distinct jobs:
 - Mock Interview answers: **How do I perform in a realistic interview?**
 - Progress answers: **Am I improving, and what is holding me back?**
 
-## 4. Current-stage curriculum
+## 5. Current-stage curriculum
 
 Start narrow and go deep. The initial curriculum and question bank are personalized for this learner's technical interview goals, especially ML/AI and recommendation-systems roles. Questions should be selected and adapted around the learner's target job descriptions, real projects, experience, and current weaknesses—not treated as a fixed universal syllabus. The topic list below is an organizing framework; the actual questions and their priority should be chosen for the learner.
 
@@ -58,7 +64,7 @@ Start narrow and go deep. The initial curriculum and question bank are personali
 
 Each course can later contain modules and practice units. A unit may include a listening prompt, an interview question, useful expressions, a speaking task, feedback criteria, and follow-up questions. For the current single-user version, the question bank should be curated and refined around the learner's personal goals and real experience. The learner may add, edit, prioritize, or retire questions as their job-search focus changes. Do not spend time designing a generic multi-user content marketplace or standardized question taxonomy yet. The exact content schema should be designed separately before implementation.
 
-## 5. How existing Dicta capabilities fit
+## 6. How existing Dicta capabilities fit
 
 Do not discard the existing training engine. Reposition it under the proposed information architecture.
 
@@ -74,7 +80,7 @@ Do not discard the existing training engine. Reposition it under the proposed in
 
 The current simplified daily flow and its three entry options should remain intact while the learner validates them in real use. This proposal does not authorize replacing the current flow before that validation.
 
-## 6. Progress and assessment
+## 7. Progress and assessment
 
 Progress should reflect practical communication ability rather than activity volume alone.
 
@@ -87,9 +93,9 @@ Potential dimensions:
 - **Technical accuracy:** correctness of the technical explanation.
 - **Interaction:** ability to clarify, respond to challenges, and handle follow-up questions.
 
-Daily feedback should continue to be concise and focused. More detailed scoring belongs in periodic assessment or mock-interview reports. Do not collapse all dimensions into a single score that hides the learner's weaknesses.
+**Use a 0–100 scale where a score is meaningful.** Numeric scores make progress easier to see over time, which is important for this learner. Show separate scores for distinct dimensions (for example, listening comprehension, fluency, grammar, vocabulary, and answer quality) rather than relying only on one overall number. A combined summary score may be shown as a secondary indicator if its rubric is transparent and stable. Do not imply false precision: scores need consistent rubrics, comparable tasks, and trend context. Keep brief daily corrections actionable; use fuller score breakdowns in periodic assessments and mock-interview reports. Track response time and technical accuracy alongside scores, since they are not adequately represented by a language score alone.
 
-## 7. Long-term expansion
+## 8. Long-term expansion
 
 Only after the interview-focused product works well should Dicta expand to:
 
@@ -101,7 +107,7 @@ Only after the interview-focused product works well should Dicta expand to:
 
 These are future curriculum domains, not current implementation requirements.
 
-## 8. Explicit non-goals for the current stage
+## 9. Explicit non-goals for the current stage
 
 - Multi-user accounts, teams, social features, or public course marketplaces
 - A generic question bank intended to serve every technical candidate; the current bank is personal and tailored to the product owner
@@ -112,7 +118,7 @@ These are future curriculum domains, not current implementation requirements.
 - Rebuilding the UI solely to resemble another app
 - Adding features without evidence from actual use
 
-## 9. Suggested sequence
+## 10. Suggested sequence
 
 1. Continue using the current simplified app and validate the daily flow, repair step, and question quality.
 2. Use those observations to refine the current interview-practice experience.
@@ -121,9 +127,11 @@ These are future curriculum domains, not current implementation requirements.
 5. Build a realistic mock-interview experience with follow-ups and a useful report.
 6. Expand to workplace communication only when the interview stage is delivering clear value.
 
-## 10. Decisions still to make before implementation
+## 11. Decisions still to make before implementation
 
-- Whether the four proposed areas should be four persistent tabs or a smaller navigation structure.
+- Exact web navigation and whether the four proposed areas should be four persistent tabs or a smaller navigation structure.
+- The home-page layout details beyond the agreed hierarchy: personal status, today's plan, course progress, and recent practice history.
+- The scoring rubric for each 0–100 dimension, how to keep scores comparable over time, and whether to include a secondary overall score.
 - The first course/module hierarchy and the order of topics.
 - How the learner's personal question bank is curated, updated, and connected to courses and practice sessions.
 - How a course unit maps to existing question records and practice scheduling.
