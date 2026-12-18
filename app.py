@@ -291,7 +291,7 @@ def api_practice_bank():
     quick_groups = quick_bank.groups()
     quick_rows = store.answer_rows("quick")
     today = store.today()
-    quick_states = quick_states(quick_groups, quick_rows, today)
+    quick_statuses = quick_states(quick_groups, quick_rows, today)
     groups = []
     if not practice_type or practice_type == questions_mod.PRACTICE_TYPES[0]:
         for group in quick_groups:
@@ -300,8 +300,8 @@ def api_practice_bank():
             groups.append({
                 "id": group["id"], "title": group["title"], "topic": group["topic"],
                 "practice_type": questions_mod.PRACTICE_TYPES[0],
-                "state": quick_states.get(group["id"], {}),
-                "part": "retest" if quick_states.get(group["id"], {}).get("due") and quick_states[group["id"]]["due"] <= today.isoformat() else "new",
+                "state": quick_statuses.get(group["id"], {}),
+                "part": "retest" if quick_statuses.get(group["id"], {}).get("due") and quick_statuses[group["id"]]["due"] <= today.isoformat() else "new",
                 "questions": group["questions"],
             })
 
