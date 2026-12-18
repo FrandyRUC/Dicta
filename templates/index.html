@@ -13,6 +13,7 @@
     <div class="brand">Dicta</div>
     <nav class="tabs">
       <button class="tab active" data-view="home">今天</button>
+      <button class="tab" data-view="practice-bank">Practice</button>
       <button class="tab" data-view="progress">进度</button>
       <button class="tab" data-view="library" title="句子练习：跟读、回忆、互动表达、问题词，想练时自己来">句子库</button>
     </nav>
@@ -42,6 +43,37 @@
         </div>
         <button class="btn start" id="btn-start" hidden>去句子库</button>
         <p class="hero-hint" id="hero-hint"></p>
+      </div>
+    </section>
+
+    <!-- Practice question bank: Topic × Practice Type -->
+    <section id="view-practice-bank" class="view" hidden>
+      <div class="practice-bank-head">
+        <p class="hero-kicker">Practice</p>
+        <h1>选择你想练习的内容</h1>
+        <p class="hint">先选主题，再选回答形式。练习过程中仍然会听题、回答、收到反馈并修正。</p>
+      </div>
+      <div class="practice-filters">
+        <label>Topic
+          <select id="practice-topic">
+            <option value="">All topics</option>
+            <option>Behavioural</option>
+            <option>Recommendation Systems</option>
+            <option>ML System Design</option>
+            <option>ML/AI Fundamentals</option>
+            <option>Project Deep Dive</option>
+          </select>
+        </label>
+        <label>Practice Type
+          <select id="practice-type">
+            <option value="">All practice types</option>
+            <option>Part 1 Quick Questions</option>
+            <option>Part 2 Full Answer</option>
+          </select>
+        </label>
+      </div>
+      <div id="practice-bank-list" class="practice-bank-list" aria-live="polite">
+        <p class="hint">正在加载题库…</p>
       </div>
     </section>
 
@@ -357,5 +389,6 @@
   <script src="{{ static_url('assess.js') }}" defer></script>
   <script src="{{ static_url('answer.js') }}" defer></script>
   <script src="{{ static_url('repair.js') }}" defer></script>
+  <script src="{{ static_url('practice-bank.js') }}" defer></script>
 </body>
 </html>

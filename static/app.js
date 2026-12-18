@@ -2909,15 +2909,16 @@ function switchView(name) {
   for (const t of document.querySelectorAll(".tab"))
     t.classList.toggle("active", t.dataset.view === name || (name === "assess" && t.dataset.view === "progress") ||
       (fromLibrary && t.dataset.view === "library") ||
-      (!fromLibrary && !["progress", "check", "assess", "library"].includes(name) && t.dataset.view === "home"));
+      (!fromLibrary && !["progress", "check", "assess", "library", "practice-bank"].includes(name) && t.dataset.view === "home"));
   const menu = $("more-menu");
   if (menu) menu.open = false;
-  for (const v of ["home", "practice", "summary", "progress", "library", "check", "assess", "talk", "answer"]) $("view-" + v).hidden = v !== name;
+  for (const v of ["home", "practice-bank", "practice", "summary", "progress", "library", "check", "assess", "talk", "answer"]) $("view-" + v).hidden = v !== name;
   if (name !== "assess" && typeof cancelAssessAnswer === "function") cancelAssessAnswer();
   if (name !== "talk" && typeof cancelTalk === "function") cancelTalk();
   if (name !== "answer" && typeof cancelAnswer === "function") cancelAnswer();
   if (name !== "practice") { cancelAuto(); stopSpeech(); }
   if (name === "progress") renderProgress().catch((e) => toast(e.message));
+  if (name === "practice-bank" && typeof loadPracticeBank === "function") loadPracticeBank().catch((e) => toast(e.message));
   if (name === "library") renderLibrary().catch((e) => toast(e.message));
   if (name === "home") loadToday().then(renderHome).catch((e) => toast(e.message));
   reloadIfSafe();

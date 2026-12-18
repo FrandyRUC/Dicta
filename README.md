@@ -1,5 +1,7 @@
 # Dicta
 
+> **Current implementation note:** this README describes the app as it exists today, including its transitional home-page shortcuts. The agreed target navigation and development priorities are documented in [Product Architecture](docs/PRODUCT-ARCHITECTURE.md); detailed learning mechanics are in [UNITS](docs/UNITS.md).
+
 Practise answering interview questions out loud in English, a little every day.
 
 Dicta plays an interview question, records your answer, and shows what to fix on
@@ -34,7 +36,8 @@ speaking; Esc leaves. The summary offers one more of the same, or the other kind
 
 ## Pages
 
-- **今天**: the three ways in, each saying what it holds next, and how many questions are learned.
+- **Practice**: browse the personal question bank by Topic (Behavioural, Recommendation Systems, ML System Design, ML/AI Fundamentals, Project Deep Dive) and Practice Type (Part 1 Quick Questions or Part 2 Full Answer).
+- **今天**: the current quick-start shortcuts, each saying what it holds next, and how many questions are learned.
 - **进度**: quick-question topics and full-answer questions learned / practised / due
   for a retest / in all, by kind; the last few retests and how many of the earlier
   marks were right; the baseline test (three fixed questions, about every 4 weeks);
@@ -159,6 +162,7 @@ pytest
 - [Where things stand and what comes next](docs/NEXT.md)
 - [Product vision, one page](docs/VISION.md)
 - [Spec: practice rules and design notes](docs/UNITS.md)
+- [Question bank taxonomy and content format](docs/QUESTION-BANK.md)
 - [Earlier documents (history)](docs/archive/README.md)
 
 ## Tech stack

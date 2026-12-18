@@ -531,3 +531,55 @@ def test_recall_judged_by_meaning(client, monkeypatch):
     assert body["passed"] is True and body["judge"]["meaning"] == 90
     assert "SAID: let me clarify about requirement first" in calls[0] and "CHINESE: 我先澄清一下需求。" in calls[0]
     assert client.get("/api/tts?text=Let me clarify the requirements first.").status_code != 403
+
+
+def test_practice_bank_exposes_topic_and_practice_type_dimensions(client):
+    bank = client.get("/api/practice-bank").get_json()
+    assert bank["topics"] == [
+        "Behavioural", "Recommendation Systems", "ML System Design",
+        "ML/AI Fundamentals", "Project Deep Dive",
+    ]
+    assert bank["practice_types"] == ["Part 1 Quick Questions", "Part 2 Full Answer"]
+    assert bank["quick_groups"]
+    assert all(g["practice_type"] == "Part 1 Quick Questions" for g in bank["quick_groups"])
+    assert all(q["topic"] == g["topic"] for g in bank["quick_groups"] for q in g["questions"])
+    assert all(q["practice_type"] == "Part 2 Full Answer" for q in bank["full_questions"])
+    assert all(q["topic"] in bank["topics"] for q in bank["full_questions"])
+
+
+def test_practice_bank_filters_by_both_dimensions(client):
+    response = client.get("/api/practice-bank?topic=Behavioural&practice_type=Part%202%20Full%20Answer")
+    assert response.status_code == 200
+    bank = response.get_json()
+    assert bank["quick_groups"] == []
+    assert bank["full_questions"]
+    assert all(q["topic"] == "Behavioural" for q in bank["full_questions"])
+
+    invalid = client.get("/api/practice-bank?topic=Not%20A%20Topic")
+    assert invalid.status_code == 400
+
+
+def test_question_bank_parser_assigns_explicit_topics():
+    import questions
+
+    design = """## q-rank
+- 主题：Recommendation Systems
+- 问题：How would you design a ranking system?
+- 要点：
+  1. retrieval
+  2. ranking
+  3. evaluation
+"""
+    parsed, problems = questions.parse_design(design)
+    assert not problems
+    assert parsed[0]["topic"] == "Recommendation Systems"
+    assert parsed[0]["practice_type"] == "Part 2 Full Answer"
+
+    quick = questions.parse_quick("""## Recommendation basics
+- qq-01 Question one?
+- qq-02 Question two?
+- qq-03 Question three?
+- qq-04 Question four?
+""")
+    assert quick[0]["topic"] == "Recommendation Systems"
+    assert all(q["practice_type"] == "Part 1 Quick Questions" for q in quick[0]["questions"])
