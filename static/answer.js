@@ -688,6 +688,21 @@ function marksList(marks, fixed) {
   }).join("")}</ul>`;
 }
 
+/* Everything that was said; with a corrected version, every change marked on it and the
+   corrected version to read and listen to. */
+function fullAnswer(said, corrected) {
+  if (!corrected || !hasChanges(said, corrected)) {
+    const note = corrected ? `<p class="talk-note">整段没有要改的地方 ✓</p>` : "";
+    return `<div class="ans-full"><div class="ans-full-head">你说的（全文）</div><p class="ans-full-text">${escapeHtml(said)}</p>${note}</div>`;
+  }
+  return `<div class="ans-full">
+    <div class="ans-full-head">你说的（全文，删掉的划线，加上的标绿）</div>
+    <p class="ans-full-text">${diffHtml(said, corrected)}</p>
+    <div class="ans-full-head">改好的全文 ${playButton(corrected)}</div>
+    <p class="ans-full-text fb-better">${escapeHtml(corrected)}</p>
+  </div>`;
+}
+
 function playButton(text) {
   return `<button class="btn small ans-play" data-say="${escapeHtml(text)}" title="听一下">🔊</button>`;
 }
@@ -725,15 +740,18 @@ function afterFirstAnswer(res, stats, totalMs) {
       content.push(`<ul class="talk-points">${ans.q.points.map((p, n) =>
         `<li class="${J.points[n] ? "hit" : "miss"}">${J.points[n] ? "✓" : "✗"} ${escapeHtml(p)}</li>`).join("")}</ul>`);
     }
+    if (J.overall) parts.push(`<p class="ans-overall"><b>整体：</b>${escapeHtml(J.overall)}</p>`);
+    if (res.transcript) parts.push(fullAnswer(res.transcript, J.corrected));
     const language = J.suggestions.map((s) => {
       const said = s.said ? `<div class="fb-row"><span class="fb-label">你说的</span><span class="fb-said">${diffHtml(s.said, s.better)}</span></div>` : "";
       const why = s.why ? `<p class="talk-tip">${escapeHtml(s.why)}</p>` : "";
       return `${said}<div class="fb-row"><span class="fb-label">改好的</span><span class="fb-better">${escapeHtml(s.better)}${playButton(s.better)}</span></div>${why}`;
     });
     if (!language.length) language.push(`<p class="talk-note">没有要特别改的地方 ✓</p>`);
-    parts.push(`<div class="talk-cols">${talkColumn("内容", content)}${talkColumn("语言", language)}</div>`);
+    parts.push(`<div class="talk-cols">${talkColumn("内容", content)}${talkColumn("语言 · 重答时重点改这两处", language)}</div>`);
+  } else if (res.transcript) {
+    parts.push(fullAnswer(res.transcript, ""));
   }
-  if (res.transcript && state.showHeard) parts.push(`<details class="talk-said"><summary>识别到的原话</summary><p>${escapeHtml(res.transcript)}</p></details>`);
   const extra = [];
   if (ans.listens > 1) extra.push(`听了 ${ans.listens} 遍题`);
   if (ans.textShown) extra.push("看了题目文字");
@@ -782,8 +800,8 @@ function afterRedo(res, stats, totalMs) {
     cmp.push(`长停顿 ${ans.first.long_pauses} → ${stats.long_pauses} 次${stats.long_pauses <= ans.first.long_pauses ? " ✓" : ""}`);
   }
   if (cmp.length) parts.push(`<p class="ans-compare">${cmp.join(" · ")}</p>`);
+  if (res.transcript) parts.push(fullAnswer(res.transcript, ""));
   parts.push(`<p class="talk-tip">过几天这道题会回来，到时候什么都不看再答一次，那次才看出真正学会了多少。</p>`);
-  if (res.transcript && state.showHeard) parts.push(`<details class="talk-said"><summary>识别到的原话</summary><p>${escapeHtml(res.transcript)}</p></details>`);
   $("ans-feedback").innerHTML = parts.join("");
   $("ans-feedback").hidden = false;
   ans.phase = "done";

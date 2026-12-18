@@ -466,6 +466,12 @@ b.off { color: var(--bad); background: #fde8e1; border-radius: 3px; padding: 0 1
 .ans-marks li.miss { color: var(--bad); }
 .ans-play { margin-left: 8px; vertical-align: middle; }
 .ans-compare { color: var(--muted); margin: 6px 0; }
+.ans-overall { margin: 8px 0 10px; line-height: 1.6; }
+.ans-full { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin: 10px 0 12px; }
+.ans-full-head { font-size: 13px; color: var(--muted); font-weight: 600; margin: 4px 0 6px; }
+.ans-full-text { line-height: 1.8; margin: 0 0 10px; }
+.ans-full-text del { color: var(--bad); }
+.ans-full-text ins { color: var(--good); text-decoration: underline; }
 @media (max-width: 720px) { .talk-cols { grid-template-columns: 1fr; } }
 .talk-card.judged .talk-slide { max-height: 220px; width: auto; max-width: 100%; }
 
