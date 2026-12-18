@@ -18,9 +18,10 @@ The first release should focus on interview English for ML Engineer, AI Engineer
 2. **Speaking and listening come first.** Reading, vocabulary, and shadowing support oral communication; they are not the main outcome.
 3. **Use authentic technical and personal material.** Questions should reflect real role requirements and the learner's actual projects and experience. Never invent experience for the learner.
 4. **Diagnose before assigning more practice.** Use observed mistakes, response latency, retests, and periodic assessments to identify what to practise next.
-5. **Keep feedback actionable.** Daily feedback remains small and focused; avoid overwhelming the learner with scores or corrections.
+5. **Keep feedback actionable and humane.** Daily feedback should prioritize the single most consequential improvement rather than listing every detected error. Explain it clearly, offer a practical better expression or strategy, and give the learner a chance to try again. Surface additional corrections progressively or only when requested. Acknowledge good answers without inventing faults. Avoid overwhelming the learner with scores, corrections, or criticism.
 6. **One coherent learning path.** The app should make the next useful action obvious without requiring the learner to configure a complicated study plan.
-7. **Expand only when real use justifies it.** Add a capability when the current workflow demonstrates a genuine gap; remove or simplify something when adding complexity.
+7. **Design for human nature and long-term use.** Respect the learner's attention, motivation, time, confidence, and cognitive load. Make progress feel achievable; avoid overwhelming feedback, guilt-inducing streak mechanics, unnecessary friction, and mandatory-feeling quotas. A product that people can comfortably return to is more valuable than one that maximizes short-term activity.
+8. **Expand only when real use justifies it.** Add a capability when the current workflow demonstrates a genuine gap; remove or simplify something when adding complexity.
 
 ## 3. Platform and product experience
 
@@ -48,7 +49,7 @@ Recommended hierarchy:
 - **Explain the recommendation:** make it understandable why an activity is in today's plan (for example, due retest, listening weakness, or next course unit).
 - **Allow flexibility:** the learner may complete the recommended plan and stop, or choose to continue with additional practice. Do not make the daily target feel like a mandatory quota.
 
-The plan is adaptive, not a fixed number of questions every day. The system should choose the most useful next activities from due reviews, observed weaknesses, course position, and interview priorities. If there is insufficient evidence to personalize a recommendation, use the next sensible course activity rather than pretending to know the learner's weakness.
+The plan is adaptive, not a fixed number of questions every day. The system should choose the most useful next activities from due reviews, observed weaknesses, course position, and interview priorities. If there is insufficient evidence to personalize a recommendation, use the next sensible course activity rather than pretending to know the learner's weakness. Keep the plan psychologically manageable: prioritize a small number of meaningful activities, communicate that 20–30 minutes is a helpful target rather than an obligation, and make it easy to pause, stop early, or continue with optional practice without guilt.
 
 ## 5. Proposed top-level information architecture
 
@@ -115,7 +116,7 @@ Potential dimensions:
 - **Technical accuracy:** correctness of the technical explanation.
 - **Interaction:** ability to clarify, respond to challenges, and handle follow-up questions.
 
-**Use a 0–100 scale where a score is meaningful.** Numeric scores make progress easier to see over time, which is important for this learner. Show separate scores for distinct dimensions (for example, listening comprehension, fluency, grammar, vocabulary, and answer quality) rather than relying only on one overall number. A combined summary score may be shown as a secondary indicator if its rubric is transparent and stable. Do not imply false precision: scores need consistent rubrics, comparable tasks, and trend context. Keep brief daily corrections actionable; use fuller score breakdowns in periodic assessments and mock-interview reports. Track response time and technical accuracy alongside scores, since they are not adequately represented by a language score alone.
+**Use a 0–100 scale where a score is meaningful.** Numeric scores make progress easier to see over time, which is important for this learner. Show separate scores for distinct dimensions (for example, listening comprehension, fluency, grammar, vocabulary, and answer quality) rather than relying only on one overall number. A combined summary score may be shown as a secondary indicator if its rubric is transparent and stable. Do not imply false precision: scores need consistent rubrics, comparable tasks, and trend context. Keep brief daily corrections actionable and limited to the highest-impact issue; use fuller score breakdowns in periodic assessments and mock-interview reports. Present feedback progressively so the learner can absorb and apply it rather than face a long list of shortcomings. Track response time and technical accuracy alongside scores, since they are not adequately represented by a language score alone.
 
 ## 9. Long-term expansion
 
@@ -139,6 +140,8 @@ These are future curriculum domains, not current implementation requirements.
 - A large AI-agent architecture before the core learning loop proves useful
 - Rebuilding the UI solely to resemble another app
 - Adding features without evidence from actual use
+- Engagement mechanics that exploit anxiety, guilt, or fear of losing a streak
+- Showing every detected language error at once or treating every minor imperfection as equally important
 
 ## 11. Suggested sequence
 
