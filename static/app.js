@@ -604,36 +604,40 @@ async function loadToday() {
 
 const ANSWER_KINDS = { behavioural: "行为面试题", design: "系统设计题", card: "讲卡片" };
 
-/* What today's practice holds, in a line: one Part 1 group, then one Part 2 question. */
-function dailyPlanLine(n) {
-  const parts = [];
-  if (n.quick) parts.push(`快问快答 · ${n.quick.title}${n.quick.part === "retest" ? "（复测）" : ""}`);
-  const a = (n.answer || [])[0];
-  if (a) parts.push(`完整回答 1 道 · ${ANSWER_KINDS[a.kind] || ""}${a.part === "retest" ? "（复测）" : ""}`);
-  return parts.join(" → ");
+function quickWhat(n) {
+  return n.quick ? `${n.quick.title}${n.quick.part === "retest" ? " · 复测" : ""}` : "";
 }
 
-/* Home: one button (docs/UNITS.md, section 43). */
+function answerWhat(n) {
+  const a = (n.answer || [])[0];
+  return a ? `${ANSWER_KINDS[a.kind] || ""}${a.part === "retest" ? " · 复测" : ""}` : "";
+}
+
+/* Home (docs/UNITS.md, sections 43 and 52): quick questions, one full answer, or both. */
 function renderHome() {
   const n = state.next;
   const t = state.today;
   if (!n) return;
-  const btn = $("btn-start");
-  const has = !!(n.quick || (n.answer || []).length);
-  if (has) {
-    $("hero-kicker").textContent = n.done ? "今天已经练过 ✓ 想多练就再来一次" : "今天的练习";
-    $("hero-title").textContent = n.quick ? "约 12–15 分钟" : "约 8 分钟";
-    $("hero-plan").textContent = dailyPlanLine(n);
-    btn.textContent = "开始";
-    btn.dataset.action = "daily";
+  const hasQuick = !!n.quick, hasAnswer = !!(n.answer || []).length;
+  $("modes").hidden = !hasQuick && !hasAnswer;
+  $("btn-start").hidden = hasQuick || hasAnswer;
+  $("mode-quick").disabled = !hasQuick;
+  $("mode-answer").disabled = !hasAnswer;
+  $("mode-both").disabled = !hasQuick || !hasAnswer;
+  $("mode-both").hidden = !hasQuick || !hasAnswer;
+  $("mode-quick-what").textContent = hasQuick ? quickWhat(n) : "都练完了";
+  $("mode-answer-what").textContent = hasAnswer ? answerWhat(n) : "都练完了";
+  if (hasQuick || hasAnswer) {
+    $("hero-kicker").textContent = n.done ? "今天已经练过 ✓ 想多练就再来" : "今天的练习";
+    $("hero-title").textContent = "练什么？";
+    $("hero-plan").textContent = "";
     $("hero-hint").hidden = false;
-    $("hero-hint").textContent = "回车开始 · 题目只放声音，听完马上用英文答；答完看反馈，修一修，再答一遍";
+    $("hero-hint").textContent = "题目只放声音，听完马上用英文答；答完看反馈，修一修，再答一遍";
   } else {
     $("hero-kicker").textContent = n.done ? "今天练过了 ✓" : "今天的练习";
     $("hero-title").textContent = "题库练完了";
     $("hero-plan").textContent = "到期的复测会自己回来。现在可以去句子库练句子，或者往题库里加题。";
-    btn.textContent = "去句子库";
-    btn.dataset.action = "library";
+    $("btn-start").dataset.action = "library";
     $("hero-hint").hidden = true;
   }
   const line = [];
@@ -647,25 +651,33 @@ function renderHome() {
   $("hero-usage").textContent = `今天已经练了 ${fmtDuration(u.active_s)}，其中开口 ${fmtDuration(u.speech_s)}`;
 }
 
-/* ---------- today's practice (docs/UNITS.md, section 43) ----------
-   One Part 1 group, then one Part 2 question as a loop, then a short summary.
-   "再来一道" answers one more Part 2 question. Leaving (Esc) goes home. */
-async function startDaily(again = false) {
+/* ---------- today's practice (docs/UNITS.md, sections 43 and 52) ----------
+   mode "quick": one Part 1 group; "answer": one Part 2 question as a loop; "both":
+   the group, then the question. Then a short summary that offers one more of the
+   same. Leaving (Esc) goes home. */
+async function startDaily(mode = "both") {
+  state.session = null;
   let n;
   try { n = await api("/api/next"); } catch (e) { toast(e.message); return; }
   state.next = n;
-  const day = { quick: [], answers: [] };
-  if (!n.quick && !(n.answer || []).length) { renderHome(); toast("题库练完了，可以去句子库"); return; }
-  if (!again && n.quick && typeof runQuickGroup === "function") {
+  const day = { mode, quick: [], answers: [] };
+  const doQuick = mode !== "answer" && n.quick;
+  const doAnswer = mode !== "quick" && (n.answer || []).length;
+  if (!doQuick && !doAnswer) {
+    switchView("home");
+    toast(mode === "quick" ? "快问快答都练完了" : mode === "answer" ? "完整回答都练完了" : "题库练完了，可以去句子库");
+    return;
+  }
+  if (doQuick && typeof runQuickGroup === "function") {
     day.quick = await runQuickGroup(n.quick);
     if (quick.left || state.view !== "answer") { await dailyDone(day); switchView("home"); return; }
   }
-  if ((n.answer || []).length && typeof runAnswers === "function") {
+  if (doAnswer && typeof runAnswers === "function") {
     day.answers = await runAnswers(n.answer);
     if (ans.left || state.view !== "answer") { await dailyDone(day); switchView("home"); return; }
   }
   await dailyDone(day);
-  showDailySummary(day, again);
+  showDailySummary(day);
 }
 
 async function dailyDone(day) {
@@ -673,10 +685,10 @@ async function dailyDone(day) {
   try { renderStreak((await api("/api/day-done", { method: "POST" })).streak); } catch { /* not counted, then */ }
 }
 
-function showDailySummary(day, again) {
+function showDailySummary(day) {
   stopSpeech();
   switchView("summary");
-  $("sum-title").textContent = again ? "这一道练完了 🎉" : "今天的练习完成了 🎉";
+  $("sum-title").textContent = day.mode === "quick" ? "这一组练完了 🎉" : day.mode === "answer" ? "这一道练完了 🎉" : "今天的练习完成了 🎉";
   $("sum-sub").textContent = "过几天这些题会回来复测，到时候什么都不看再答一次。";
   const stats = [];
   if (day.quick.length) {
@@ -703,10 +715,20 @@ function showDailySummary(day, again) {
   } else best.hidden = true;
   $("sum-ups").hidden = true;
   $("sum-badges").hidden = true;
-  $("btn-sum-more").hidden = true;
   const primary = $("btn-sum-primary");
-  primary.textContent = "再来一道";
-  primary.onclick = () => startDaily(true);
+  const more = $("btn-sum-more");
+  if (day.mode === "quick") {
+    primary.textContent = "再来一组";
+    primary.onclick = () => startDaily("quick");
+    more.textContent = "答一道完整的";
+    more.onclick = () => startDaily("answer");
+  } else {
+    primary.textContent = "再来一道";
+    primary.onclick = () => startDaily("answer");
+    more.textContent = "来一组快问快答";
+    more.onclick = () => startDaily("quick");
+  }
+  more.hidden = false;
 }
 
 /* ---------- the sentence library (docs/UNITS.md, section 46) ---------- */
@@ -2920,10 +2942,10 @@ function wire() {
     }
     switchView(t.dataset.view);
   });
-  $("btn-start").addEventListener("click", () => {
-    const a = $("btn-start").dataset.action;
-    if (a === "daily") { state.session = null; startDaily(); }
-    else if (a === "library") switchView("library");
+  $("btn-start").addEventListener("click", () => switchView("library"));
+  $("modes").addEventListener("click", (e) => {
+    const b = e.target.closest(".mode");
+    if (b && !b.disabled) startDaily(b.dataset.mode);
   });
   $("btn-lib-shadow").addEventListener("click", startShadow);
   $("btn-lib-recall").addEventListener("click", startUnits);
@@ -3019,7 +3041,15 @@ function wire() {
     if (e.target.closest("select, input, textarea") || e.metaKey || e.ctrlKey || e.altKey) return;
     const k = e.key.toLowerCase();
     if (state.view === "home") {
-      if (k === "enter") { e.preventDefault(); $("btn-start").click(); }
+      if (k === "enter") {
+        e.preventDefault();
+        if ($("modes").hidden) $("btn-start").click();
+        else {
+          // Enter: both, or the one there is
+          const b = ["mode-both", "mode-answer", "mode-quick"].map($).find((x) => !x.disabled && !x.hidden);
+          if (b) b.click();
+        }
+      }
       return;
     }
     if (state.view === "summary") {
