@@ -6,7 +6,8 @@ async function loadPracticeBank() {
   const params = new URLSearchParams();
   if (topic) params.set("topic", topic);
   if (practiceType) params.set("practice_type", practiceType);
-  const data = await api("/api/practice-bank" + (params.size ? "?" + params.toString() : ""));
+  const query = params.toString();
+  const data = await api("/api/practice-bank" + (query ? "?" + query : ""));
   const root = document.getElementById("practice-bank-list");
   const blocks = [];
 
@@ -45,7 +46,8 @@ async function startBankItem(button) {
     const params = new URLSearchParams();
     if (topic) params.set("topic", topic);
     if (practiceType) params.set("practice_type", practiceType);
-    const data = await api("/api/practice-bank" + (params.size ? "?" + params.toString() : ""));
+    const query = params.toString();
+    const data = await api("/api/practice-bank" + (query ? "?" + query : ""));
     if (button.dataset.kind === "quick") {
       const group = data.quick_groups.find((g) => g.id === button.dataset.id);
       if (!group) throw new Error("这组题目已不可用，请刷新题库");
