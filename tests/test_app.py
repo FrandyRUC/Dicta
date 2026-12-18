@@ -557,3 +557,29 @@ def test_practice_bank_filters_by_both_dimensions(client):
 
     invalid = client.get("/api/practice-bank?topic=Not%20A%20Topic")
     assert invalid.status_code == 400
+
+
+def test_question_bank_parser_assigns_explicit_topics():
+    import questions
+
+    design = """## q-rank
+- 主题：Recommendation Systems
+- 问题：How would you design a ranking system?
+- 要点：
+  1. retrieval
+  2. ranking
+  3. evaluation
+"""
+    parsed, problems = questions.parse_design(design)
+    assert not problems
+    assert parsed[0]["topic"] == "Recommendation Systems"
+    assert parsed[0]["practice_type"] == "Part 2 Full Answer"
+
+    quick = questions.parse_quick("""## Recommendation basics
+- qq-01 Question one?
+- qq-02 Question two?
+- qq-03 Question three?
+- qq-04 Question four?
+""")
+    assert quick[0]["topic"] == "Recommendation Systems"
+    assert all(q["practice_type"] == "Part 1 Quick Questions" for q in quick[0]["questions"])
