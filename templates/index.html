@@ -14,14 +14,20 @@
     <nav class="tabs">
       <button class="tab active" data-view="home">今天</button>
       <button class="tab" data-view="progress">进度</button>
-      <button class="tab" data-view="check" title="哪里不对劲时：把标准音、播放、麦克风、识别、评分逐项测一遍">自检</button>
+      <button class="tab" data-view="library" title="句子练习：跟读、回忆、互动表达、问题词，想练时自己来">句子库</button>
     </nav>
+    <details class="more-menu" id="more-menu">
+      <summary title="更多">⋯</summary>
+      <div class="more-list">
+        <button class="tab" data-view="check" title="哪里不对劲时：把标准音、播放、麦克风、识别、评分逐项测一遍">自检</button>
+      </div>
+    </details>
     <span class="streak-chip" id="streak-chip" title="连续练习天数（每 7 天可以断一天）"></span>
     <span class="engine" id="engine" title=""></span>
   </header>
 
   <main>
-    <!-- Home: one button -->
+    <!-- Home: one button (docs/UNITS.md, section 43) -->
     <section id="view-home" class="view">
       <div class="hero" id="hero">
         <p class="hero-kicker" id="hero-kicker">今天的练习</p>
@@ -29,27 +35,9 @@
         <p class="hero-plan" id="hero-plan"></p>
         <p class="hero-usage" id="hero-usage" hidden></p>
         <p class="hero-units" id="hero-units" hidden></p>
-        <button class="btn start" id="btn-start">开始今天的练习</button>
-        <div class="plan-settings">
-          <label>每天新句
-            <select id="set-new">
-              <option value="5">5</option><option value="8">8</option><option value="12">12</option>
-              <option value="15">15</option><option value="20">20</option>
-            </select></label>
-          <label title="一组大约每句半分钟；练完一组就算完成今天的任务，想多练就再来一组">每组
-            <select id="set-size">
-              <option value="5">5</option><option value="10">10</option><option value="15">15</option>
-              <option value="20">20</option>
-            </select> 句</label>
-        </div>
-        <p class="hero-hint" id="hero-hint">回车开始 · 标准发音放完会自动录音，说完停 2 秒自动打分，中间想一想不会被打断</p>
+        <button class="btn start" id="btn-start">开始</button>
+        <p class="hero-hint" id="hero-hint"></p>
       </div>
-      <div class="map-head">
-        <h2>点亮地图</h2>
-        <div class="legend" id="legend"></div>
-      </div>
-      <div class="map" id="home-map"></div>
-      <p class="hint">点任意格子，从那一句开始自由练习这一节。</p>
     </section>
 
     <!-- Practice -->
@@ -168,16 +156,50 @@
       </div>
     </section>
 
-    <!-- Progress -->
+    <!-- Progress: how the questions are going (docs/UNITS.md, section 46) -->
     <section id="view-progress" class="view" hidden>
       <div class="stats" id="stats"></div>
+      <h2>快问快答</h2>
+      <p class="hint" id="prog-quick"></p>
+      <h2>完整回答</h2>
+      <table class="prog-table" id="prog-answer"></table>
+      <div id="prog-retests-block" hidden>
+        <h2>最近的复测</h2>
+        <p class="hint">复测时什么都不看再答一次。上次标出来的地方这次说对了，就是真的学会了。</p>
+        <ul class="prog-retests" id="prog-retests"></ul>
+      </div>
       <div class="assess-entry" id="assess-entry">
         <div>
-          <h2>月度测评</h2>
+          <h2>基线测评</h2>
           <p class="hint" id="assess-entry-text"></p>
         </div>
         <button class="btn" id="btn-assess-open">去测评</button>
       </div>
+      <h2>最近 30 天</h2>
+      <div class="trend">
+        <figure class="chart wide">
+          <figcaption>每天练了多久（分钟） <span class="key"><i class="use"></i>练习</span><span class="key"><i class="speak"></i>其中开口</span>
+            <small>长时间不动、不听、不说的时间不算</small></figcaption>
+          <div class="chart-box" id="chart-usage"></div>
+        </figure>
+      </div>
+    </section>
+
+    <!-- Sentence library: sentence practice, opened when wanted (section 46) -->
+    <section id="view-library" class="view" hidden>
+      <div class="lib-actions">
+        <div class="lib-action">
+          <h2>跟读</h2>
+          <p class="hint" id="lib-shadow-text"></p>
+          <button class="btn start" id="btn-lib-shadow">跟读一组</button>
+        </div>
+        <div class="lib-action">
+          <h2>回忆 · 互动表达</h2>
+          <p class="hint" id="lib-recall-text"></p>
+          <button class="btn start" id="btn-lib-recall">开始回忆</button>
+        </div>
+      </div>
+      <div class="stats" id="lib-stats"></div>
       <h2>最近 30 天</h2>
       <div class="trend">
         <figure class="chart">
@@ -188,11 +210,6 @@
           <figcaption>每天的平均分 <small>没练的日子空着</small></figcaption>
           <div class="chart-box" id="chart-avg"></div>
         </figure>
-        <figure class="chart wide">
-          <figcaption>每天练了多久（分钟） <span class="key"><i class="use"></i>练习</span><span class="key"><i class="speak"></i>其中开口</span>
-            <small>长时间不动、不听、不说的时间不算</small></figcaption>
-          <div class="chart-box" id="chart-usage"></div>
-        </figure>
       </div>
       <details class="trend-table"><summary>看数字</summary><table id="trend-table"></table></details>
       <div class="map-head">
@@ -201,15 +218,13 @@
       </div>
       <div class="map" id="progress-map"></div>
       <h2>按小节</h2>
-      <p class="hint">点一节，从头自由练习；练完会提示继续下一节。</p>
+      <p class="hint">点一节，从头自由练习；练完会提示继续下一节。点地图上任意格子，从那一句开始。</p>
       <div class="sections" id="section-bars"></div>
       <div id="stuck-block" hidden>
         <h2>最近总卡的句子</h2>
         <p class="hint">这几句好几天都没过，已经放慢了出现的频率，不会天天来。点一句，从它开始单独练这几句。总是识别不对的话，也可能是句子太长，可以考虑在笔记里改短。</p>
         <div class="stuck" id="stuck"></div>
       </div>
-      <h2>成就</h2>
-      <div class="badges" id="badges"></div>
       <div class="words-head">
         <h2>问题词</h2>
         <button class="btn small" id="btn-drill-all" hidden></button>
@@ -226,11 +241,11 @@
       </details>
     </section>
 
-    <!-- Monthly assessment -->
+    <!-- Baseline test (docs/UNITS.md, section 47) -->
     <section id="view-assess" class="view" hidden>
-      <h1>月度测评</h1>
+      <h1>基线测评</h1>
       <div id="assess-home">
-        <p class="hint">三道固定的题，不在题库里，平时也不练。只听题目、自己组织语言回答，每月录一次，看说得是不是越来越流利。每道题限时 2 到 3 分钟，一共 8 分钟左右。</p>
+        <p class="hint">三道固定的题，不在题库里，平时也不练。只听题目、自己组织语言回答，大约每 4 周录一次，看说得是不是越来越流利。每道题限时 2 到 3 分钟，一共 8 分钟左右。</p>
         <p class="hint">题目会先读给你听。听不清可以再听，实在需要也可以看题目文字（会记下来）。准备好了就开始答，答完点「答完了」，或者等时间到。</p>
         <button class="btn start" id="btn-assess-start">开始测评</button>
         <div id="assess-results"></div>
@@ -278,19 +293,24 @@
       </div>
     </section>
 
-    <!-- Level 4: one full answer, as a single-question loop (docs/UNITS.md, parts 3 and 4) -->
+    <!-- Part 1 quick questions and Part 2 full answers (docs/UNITS.md, parts 4–6) -->
     <section id="view-answer" class="view" hidden>
       <div class="card talk-card" id="ans-card">
         <div class="card-head">
           <span class="kicker" id="ans-where"></span>
           <button class="btn small ghost" id="btn-ans-leave" title="不答了，回去（Esc）">离开 <kbd>Esc</kbd></button>
         </div>
+        <figure class="ans-slide" id="ans-slide" hidden>
+          <img class="talk-slide" id="ans-slide-img" alt="这张幻灯片">
+          <figcaption id="ans-slide-focus"></figcaption>
+        </figure>
         <div class="talk-focus-row"><p class="ans-question" id="ans-question"></p><span class="countdown" id="ans-count" hidden></span></div>
         <ul class="talk-points" id="ans-hint" hidden></ul>
         <div class="talk-meter" id="ans-meter" hidden>
           <span id="ans-clock"></span>
           <div class="level"><i id="ans-level"></i></div>
         </div>
+        <div class="repair" id="ans-repair" hidden></div>
         <div class="talk-feedback" id="ans-feedback" hidden></div>
         <p class="auto-state talk-status" id="ans-status"></p>
         <div class="talk-actions">
@@ -331,5 +351,6 @@
   <script src="{{ static_url('selfcheck.js') }}" defer></script>
   <script src="{{ static_url('assess.js') }}" defer></script>
   <script src="{{ static_url('answer.js') }}" defer></script>
+  <script src="{{ static_url('repair.js') }}" defer></script>
 </body>
 </html>

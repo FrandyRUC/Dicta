@@ -70,15 +70,15 @@ async function renderAssessEntry() {
   const runs = d.runs;
   const text = $("assess-entry-text");
   if (!runs.length) {
-    text.textContent = "还没录过。第一次测评就是你的基线，以后每月对照它看进步。大约 8 分钟。";
+    text.textContent = "还没录过。第一次测评就是你的基线，以后大约每 4 周录一次，对照它看进步。大约 8 分钟。";
     $("btn-assess-open").textContent = "录基线";
     return;
   }
   const last = runs[0].day;
   const days = Math.floor((Date.now() - new Date(last + "T00:00").getTime()) / 86400000);
   text.textContent = `上次：${shortDay(last)}，一共测过 ${runs.length} 次。` +
-    (days >= 28 ? "这个月可以再测一次了。" : `下次大约在 ${28 - Math.max(0, days)} 天后。`);
-  $("btn-assess-open").textContent = days >= 28 ? "开始本月测评" : "看结果";
+    (days >= 28 ? "可以再测一次了。" : `下次大约在 ${28 - Math.max(0, days)} 天后。`);
+  $("btn-assess-open").textContent = days >= 28 ? "开始测评" : "看结果";
 }
 
 async function openAssessment() {

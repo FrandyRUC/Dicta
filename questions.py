@@ -17,6 +17,10 @@ Two sources, both re-read whenever they change:
 A system design question carries three key points, used to judge whether the
 core of the question was answered and shown as the hint. A behavioural question
 has none: the hint is the one-line structure. Records are kept by id.
+
+Slide cards (cards.py) are a third kind (docs/UNITS.md, section 45): the slide is
+shown, the spoken question is CARD_PROMPT, and the card's three points are the key
+points. Their ids are "card-" plus the card's id.
 """
 
 import re
@@ -24,6 +28,14 @@ from pathlib import Path
 
 POINTS = 3
 BEHAVIOURAL_HINT = "Situation → what I did → result"
+CARD_PROMPT = "Walk me through this part of your design."
+CARD_PREFIX = "card-"
+
+
+def card_question(card):
+    """A slide card as a Part 2 question."""
+    return {"id": CARD_PREFIX + card["id"], "kind": "card", "text": CARD_PROMPT, "points": list(card["points"]),
+            "card": card["id"], "title": card["title"], "focus": card.get("focus", "")}
 
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$")
 _BQ_LINE = re.compile(r"^\s*[-*]\s+([A-Za-z]+-\d+)\s+(.+?)\s*$")   # "- bq-01 The question"
@@ -98,24 +110,26 @@ class _File:
 
 
 class Bank:
-    """All level 4 questions: behavioural first, then system design. An id that
-    appears in both files keeps the behavioural one."""
+    """All Part 2 questions: behavioural first, then system design, then slide cards
+    (when a deck is given). An id that appears twice keeps the first one."""
 
-    def __init__(self, behavioural_file, questions_file):
+    def __init__(self, behavioural_file, questions_file, deck=None):
         self.files = [_File(behavioural_file, parse_behavioural), _File(questions_file, parse_design)]
+        self.deck = deck
 
     def questions(self):
         out, seen = [], set()
-        for f in self.files:
-            for q in f.read():
-                if q["id"] not in seen:
-                    seen.add(q["id"])
-                    out.append(q)
+        cards = [card_question(c) for c in self.deck.cards()] if self.deck is not None else []
+        for q in [q for f in self.files for q in f.read()] + cards:
+            if q["id"] not in seen:
+                seen.add(q["id"])
+                out.append(q)
         return out
 
     @property
     def problems(self):
-        return [p for f in self.files for p in f.problems]
+        deck = self.deck.problems if self.deck is not None else []
+        return [p for f in self.files for p in f.problems] + list(deck)
 
     def get(self, qid):
         return next((q for q in self.questions() if q["id"] == qid), None)
@@ -125,7 +139,7 @@ class Bank:
 
 
 def hint(q):
-    return q["points"] if q["kind"] == "design" else [BEHAVIOURAL_HINT]
+    return q["points"] if q["points"] else [BEHAVIOURAL_HINT]
 
 
 def parse_quick(text):

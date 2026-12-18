@@ -481,3 +481,41 @@ b.off { color: var(--bad); background: #fde8e1; border-radius: 3px; padding: 0 1
   background: var(--accent); color: #fff; font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .recall-prompt .countdown { position: absolute; top: 12px; right: 14px; }
 .talk-focus-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+
+/* ---------- one daily line (docs/UNITS.md, part 6) ---------- */
+.more-menu { position: relative; margin-left: -12px; }
+.more-menu > summary { list-style: none; cursor: pointer; padding: 4px 12px; border-radius: 999px; color: var(--muted); font-size: 20px; line-height: 1; }
+.more-menu > summary::-webkit-details-marker { display: none; }
+.more-menu[open] > summary { background: var(--line); }
+.more-list { position: absolute; right: 0; top: calc(100% + 6px); background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.1); z-index: 20; }
+.more-list .tab { display: block; width: 100%; text-align: left; white-space: nowrap; }
+
+.prog-table { border-collapse: collapse; width: 100%; max-width: 560px; background: var(--card); border-radius: var(--radius); overflow: hidden; }
+.prog-table th, .prog-table td { padding: 10px 14px; text-align: right; border-bottom: 1px solid var(--line); }
+.prog-table th:first-child, .prog-table td:first-child { text-align: left; }
+.prog-table th { color: var(--muted); font-weight: 500; font-size: 14px; }
+.prog-table tr:last-child td { border-bottom: 0; }
+.prog-retests { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
+.prog-retests li { background: var(--card); border-radius: 10px; padding: 8px 12px; }
+.prog-retests li span { color: var(--muted); margin-right: 6px; }
+
+.lib-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; margin-bottom: 20px; }
+.lib-action { background: var(--card); border-radius: var(--radius); padding: 16px 18px; }
+.lib-action h2 { margin: 0 0 6px; }
+.lib-action .hint { min-height: 2.6em; }
+
+.ans-slide { margin: 0 0 12px; }
+.ans-slide figcaption { margin-top: 8px; color: var(--muted); text-align: center; }
+
+.repair { background: var(--accent-soft); border-radius: 12px; padding: 14px 16px; margin: 10px 0; }
+.repair-head { font-size: 14px; color: var(--accent); margin-bottom: 8px; }
+.repair-sentence { font-size: 20px; line-height: 1.5; margin: 6px 0; }
+.repair-sentence .w.bad { color: var(--bad); text-decoration: underline; text-underline-offset: 4px; }
+.repair-zh { font-size: 20px; margin: 6px 0; }
+.repair-score { font-weight: 600; margin: 6px 0; }
+.repair-score.pass { color: var(--good); }
+.repair-score.again { color: var(--ok); }
+.sum-mark { background: var(--card); border-radius: 10px; padding: 10px 14px; margin-bottom: 8px; }
+.sum-mark p { margin: 4px 0; }
+/* while repairing, the sentence is what matters: the slide and the question step aside */
+.talk-card.repairing .ans-slide, .talk-card.repairing .talk-focus-row { display: none; }

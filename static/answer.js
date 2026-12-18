@@ -418,11 +418,12 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
    hint (then the answer is practice). A long pause ends the answer (longer before 60 s,
    which is usually thinking); Enter ends it too.
 
-   The loop: answer → the content in one sentence and at most two marks on the English,
-   each with the better version to listen to and say once → answer the same question
-   again (only the marks are checked; the first answer's length is the one to beat) →
-   back in a few days, cold (the server schedules it). A retest also checks the marks
-   from last time. One question per press of "继续"; S skips to the next one offered. */
+   The loop: answer → the content in one sentence and at most two marks on the English →
+   repair: each marked sentence shadowed and said from its Chinese (repair.js, UNITS
+   section 44) → answer the same question again (only the marks are checked; the first
+   answer's length is the one to beat) → back in a few days, cold (the server schedules
+   it). A retest also checks the marks from last time. S skips to the next question
+   offered. A slide card (UNITS section 45) shows its slide; its points are the hint. */
 
 const ANS = {
   minSpeechS: 60,
@@ -437,13 +438,13 @@ const ANS = {
 
 const ans = {
   list: [], i: 0, q: null, tryNo: 1, hint: 0, listens: 0, textShown: 0, rec: null, phase: "idle",
-  first: null, results: [], resolve: null, gen: 0,
+  first: null, results: [], resolve: null, gen: 0, left: false,
 };
 
 /* Answer one of the questions offered; resolves when done or left. */
 function runAnswers(list) {
   return new Promise((resolve) => {
-    Object.assign(ans, { list, i: 0, results: [], resolve });
+    Object.assign(ans, { list, i: 0, results: [], resolve, left: false });
     switchView("answer");
     showAnswerQuestion();
   });
@@ -465,7 +466,7 @@ function ansButtons({ main = "", replay = false, text = false, hint = false, ski
   $("btn-ans-skip").hidden = !skip || ans.i + 1 >= ans.list.length;
 }
 
-const ANS_KIND = { behavioural: "行为面试题", design: "系统设计题" };
+const ANS_KIND = { behavioural: "行为面试题", design: "系统设计题", card: "讲卡片" };
 
 function showAnswerQuestion() {
   const q = ans.list[ans.i];
@@ -473,7 +474,14 @@ function showAnswerQuestion() {
   Object.assign(ans, { q, tryNo: 1, hint: 0, listens: 0, textShown: 0, first: null, phase: "listen" });
   $("btn-ans-skip").innerHTML = "换一道 <kbd>S</kbd>";
   const part = q.part === "retest" ? " · 复测（这道题以前答过，什么都不看再答一次）" : "";
-  $("ans-where").textContent = `第 4 关 · 完整回答 · ${ANS_KIND[q.kind] || ""} ${q.id}${part}`;
+  $("ans-where").textContent = `完整回答 · ${ANS_KIND[q.kind] || ""} ${q.id}${part}`;
+  const slide = q.kind === "card" && q.slide_url;
+  $("ans-slide").hidden = !slide;
+  if (slide) {
+    $("ans-slide-img").src = q.slide_url;
+    $("ans-slide-focus").textContent = "这次讲：" + q.title + (q.focus ? ` — ${q.focus}` : "");
+  }
+  $("ans-repair").hidden = true;
   showAnswerText(false);
   $("ans-hint").hidden = true;
   $("ans-hint").innerHTML = q.hint.map((h) => `<li>${escapeHtml(h)}</li>`).join("");
@@ -762,19 +770,24 @@ function afterFirstAnswer(res, stats, totalMs) {
   $("ans-feedback").hidden = false;
   $("ans-hint").hidden = true;
   if (res.passed) { fx.pass(); celebrate("过关 ✓"); }
-  ans.results.push({ id: ans.q.id, passed: !!res.passed });
-  // the loop: answer again unless it passed with nothing to change, or could not be judged
+  ans.results.push({ id: ans.q.id, kind: ans.q.kind, passed: !!res.passed,
+    marks: J ? J.suggestions.map((m) => ({ said: m.said, better: m.better })) : [], fixed: null });
+  // the loop: repair the marked sentences, then answer again, unless it passed with
+  // nothing to change, or could not be judged
   const redo = J && (J.suggestions.length || !res.passed);
-  if (redo) {
+  if (redo && J.suggestions.length && typeof runRepair === "function") {
+    ans.phase = "fix";
+    ans.marks = J.suggestions;
+    ansButtons({ main: "修这两句 <kbd>⏎</kbd>" });
+    ansStatus(`看完反馈，按回车把标出来的 ${J.suggestions.length} 句练一下：先跟读，再看中文说英文`, "again");
+  } else if (redo) {
     ans.phase = "repair";
     ansButtons({ main: "重答这道题 <kbd>⏎</kbd>" });
-    ansStatus(J.suggestions.length
-      ? "先点 🔊 听改好的说法，跟着说一两遍，然后按回车重答同一道题"
-      : "看完反馈，按回车重答同一道题", "again");
+    ansStatus("看完反馈，按回车重答同一道题", "again");
   } else {
     ans.phase = "done";
-    ansButtons({ main: "回去 <kbd>⏎</kbd>" });
-    ansStatus(res.passed ? "过关 ✓ 按回车回去" : "按回车回去", res.passed ? "pass" : "");
+    ansButtons({ main: "继续 <kbd>⏎</kbd>" });
+    ansStatus(res.passed ? "过关 ✓ 按回车继续" : "按回车继续", res.passed ? "pass" : "");
   }
 }
 
@@ -786,6 +799,8 @@ function afterRedo(res, stats, totalMs) {
     parts.push(`<div class="recall-verdict again">这次没判断（${escapeHtml(res.error || "出了点问题")}），算练过</div>`);
   } else if (marks.length) {
     const n = J.fixed.reduce((a, b) => a + b, 0);
+    const last = ans.results[ans.results.length - 1];
+    if (last && last.id === ans.q.id) last.fixed = J.fixed;
     const all = n === marks.length;
     parts.push(`<div class="recall-verdict ${all ? "pass" : "again"}">刚才那 ${marks.length} 处，改过来 ${n} 处${all ? " ✓" : ""}</div>`);
     parts.push(marksList(marks, J.fixed));
@@ -806,8 +821,8 @@ function afterRedo(res, stats, totalMs) {
   $("ans-feedback").innerHTML = parts.join("");
   $("ans-feedback").hidden = false;
   ans.phase = "done";
-  ansButtons({ main: "回去 <kbd>⏎</kbd>" });
-  ansStatus("按回车回去", "");
+  ansButtons({ main: "继续 <kbd>⏎</kbd>" });
+  ansStatus("按回车继续", "");
 }
 
 /* Enter, or the big button. */
@@ -815,6 +830,21 @@ function ansMain() {
   if (state.view !== "answer") return;
   if (ans.phase === "look") { ans.gen++; startAnsRecording(); return; }
   if (ans.phase === "rec") { stopAnsRecording(); return; }
+  if (ans.phase === "fixing") { repairMain(); return; }
+  if (ans.phase === "fix") {
+    stopSpeech();
+    ans.phase = "fixing";
+    const gen = ans.gen;
+    $("ans-feedback").hidden = true;
+    runRepair(ans.marks || []).then(() => {
+      if (gen !== ans.gen || state.view !== "answer") return;
+      $("ans-feedback").hidden = false;
+      ans.phase = "repair";
+      ansButtons({ main: "重答这道题 <kbd>⏎</kbd>" });
+      ansStatus("修完了。按回车不看文字重答同一道题，把那两处说对", "again");
+    });
+    return;
+  }
   if (ans.phase === "repair") {
     stopSpeech();
     ans.tryNo = 2;
@@ -869,7 +899,8 @@ function endAnswer() {
 }
 
 function cancelAnswer() {
-  if (ans.phase !== "idle") endAnswer();
+  if (typeof cancelRepair === "function") cancelRepair();
+  if (ans.phase !== "idle") { ans.left = true; endAnswer(); }
 }
 
 function wireAnswer() {
@@ -904,11 +935,11 @@ function wireAnswer() {
 }
 
 /* Part 1: one topic at a time. Capture all four short answers before showing feedback. */
-const quick = { active: false, group: null, index: 0, answers: [], phase: "idle", rec: null, listens: 0, shown: false, redo: false, redoQueue: [], options: [], optionIndex: 0, gen: 0 };
+const quick = { active: false, left: false, group: null, index: 0, answers: [], phase: "idle", rec: null, listens: 0, shown: false, redo: false, redoQueue: [], options: [], optionIndex: 0, gen: 0 };
 
 function runQuickGroup(group) {
   return new Promise((resolve) => {
-    Object.assign(quick, { active: true, group, index: 0, answers: [], phase: "idle", resolve,
+    Object.assign(quick, { active: true, left: false, group, index: 0, answers: [], phase: "idle", resolve,
       options: group.options || [group], optionIndex: 0, redo: false, redoQueue: [], gen: 0, listens: 0, shown: false });
     switchView("answer");
     showQuickQuestion();
@@ -920,7 +951,8 @@ function showQuickQuestion() {
   if (!q) { quickFeedback(); return; }
   const gen = ++quick.gen;
   quick.q = q; quick.phase = "listen";
-  $("ans-where").textContent = `第 1 部分 · ${quick.group_title || quick.group.title} · ${quick.index + 1} / ${quick.redo ? quick.redoQueue.length : 4}`;
+  $("ans-slide").hidden = true;
+  $("ans-where").textContent = `快问快答 · ${quick.group_title || quick.group.title} · ${quick.index + 1} / ${quick.redo ? quick.redoQueue.length : 4}`;
   $("ans-question").textContent = quick.shown ? q.text : "题目只放声音。答一两句即可。";
   $("ans-question").classList.toggle("hidden-text", !quick.shown);
   $("ans-hint").hidden = true; $("ans-feedback").hidden = true; $("ans-meter").hidden = true;
@@ -1036,7 +1068,7 @@ function quickFeedback() {
     quick.redoQueue = needs.map((a) => a.q); quick.index = 0; quick.redo = true; quick.shown = true; quick.phase = "redo-ready";
     ansButtons({ main: "重答有问题的题 <kbd>⏎</kbd>" }); ansStatus(`重答 ${needs.length} 题，可先看题目文字`, "again");
   } else {
-    ansButtons({ main: "回去 <kbd>⏎</kbd>" }); ansStatus("这一组完成，按回车继续", "pass");
+    ansButtons({ main: "继续 <kbd>⏎</kbd>" }); ansStatus("这一组完成，按回车接着答完整的一道", "pass");
   }
 }
 
@@ -1057,7 +1089,7 @@ function quickClick(id) {
   }
   else if (id === "btn-ans-leave") {
     quick.gen++; stopSpeech(); if (quick.rec) quickClose(quick.rec);
-    quick.active = false; quick.phase = "idle"; quick.resolve([]);
+    quick.active = false; quick.left = true; quick.phase = "idle"; quick.resolve(quick.answers);
   }
 }
 

@@ -485,13 +485,13 @@ def test_assessment_answers_are_kept_and_measured(client, monkeypatch, tmp_path)
 
 
 def test_next_and_recall(client, monkeypatch):
-    """/api/next plans a round of units; a recall try is saved and judged on the server."""
+    """/api/recall-next plans a round of units; a recall try is saved and judged on the server."""
     import app as app_module
     from pathlib import Path
     monkeypatch.setattr(app_module.Config, "INTERACTION_FILE", Path(app_module.__file__).parent / "builtin" / "interaction.md")
     data = client.get("/api/items").get_json()
     assert any(i["section"] == 0 for i in data["items"])          # interaction expressions are section 0
-    plan = client.get("/api/next").get_json()
+    plan = client.get("/api/recall-next").get_json()
     # nothing read yet: new interaction expressions and the first unit's sentences, read first
     assert plan["counts"]["interaction"] == 3 and plan["counts"]["unit"] > 0
     assert all(q["kind"] == "new" for q in plan["queue"])
@@ -509,7 +509,7 @@ def test_next_and_recall(client, monkeypatch):
     assert hinted.get_json()["passed"] is False
     assert client.post("/api/recall-attempts", json={"item_id": item, "hint": 5}).status_code == 400
     assert client.post("/api/recall-attempts", json={"item_id": "nope"}).status_code == 400
-    units = {u["id"]: u for u in client.get("/api/next").get_json()["units"]}
+    units = {u["id"]: u for u in client.get("/api/recall-next").get_json()["units"]}
     assert units["s1"]["recalled"] == 1
 
 
