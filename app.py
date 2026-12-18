@@ -14,7 +14,7 @@ from config import Config
 from db import (ACHIEVEMENTS, STAGES, stuck_items, trend, Store, achievement_info, build_session, check_achievements,
                 plan_next, plan_talk, talk_progress, answer_passed,
                 plan_answers, answer_schedule, answer_progress, answer_marks, plan_quick_groups,
-                quick_progress, answer_overview, recent_retests,
+                quick_progress, quick_states, answer_overview, recent_retests,
                 extra_round,
                 drill_words, is_technical,
                 item_schedule, streak)
@@ -291,7 +291,7 @@ def api_practice_bank():
     quick_groups = quick_bank.groups()
     quick_rows = store.answer_rows("quick")
     today = store.today()
-    quick_states = __import__("db").quick_states(quick_groups, quick_rows, today)
+    quick_states = quick_states(quick_groups, quick_rows, today)
     groups = []
     if not practice_type or practice_type == questions_mod.PRACTICE_TYPES[0]:
         for group in quick_groups:
