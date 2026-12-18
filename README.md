@@ -161,6 +161,7 @@ pytest
 - [Where things stand and what comes next](docs/NEXT.md)
 - [Product vision, one page](docs/VISION.md)
 - [Spec: practice rules and design notes](docs/UNITS.md)
+- [Question bank taxonomy and content format](docs/QUESTION-BANK.md)
 - [Earlier documents (history)](docs/archive/README.md)
 
 ## Tech stack
