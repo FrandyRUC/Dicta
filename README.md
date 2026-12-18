@@ -8,13 +8,14 @@ back a few days later to see whether the fix stuck.
 
 ## Daily practice
 
-One button, about 12–15 minutes (docs/UNITS.md, part 6):
+Three ways in on the home page: quick questions (about 4 minutes), one full answer (about 8 minutes), or both (about 12–15 minutes; Enter). See docs/UNITS.md, part 6:
 
 1. **Quick questions**: four short questions on one topic, heard and answered in a
    sentence or two each. The time from the end of the question to your first word
-   is recorded. Feedback comes after all four: which answers hit the point, and at
-   most two marks on your English. Only the questions with a mark or a miss are
-   answered again.
+   is recorded. The next question plays as soon as an answer ends; judging runs in
+   the background, so there is one wait, after the fourth. Feedback is one line per
+   question with the full text folded away, and at most two marks on your English.
+   Only the questions with a mark or a miss are answered again (S skips that).
 2. **One full answer**: one question, answered in one to two minutes. A
    behavioural question, a system design question, or a slide card from your own
    deck (the slide is shown and you walk through the marked part). The feedback is
@@ -29,11 +30,11 @@ Questions come in a fixed order with nothing to choose: retests that are due, th
 questions not yet fixed, then new ones (the three kinds take turns). A question is
 retested 3 days later and again 2 weeks after that; answered well both times, it is
 learned. S switches to another question or quick-question topic before you start
-speaking; Esc leaves. "再来一道" after the summary answers one more question.
+speaking; Esc leaves. The summary offers one more of the same, or the other kind.
 
 ## Pages
 
-- **今天**: the button, one line on what today holds, and how many questions are learned.
+- **今天**: the three ways in, each saying what it holds next, and how many questions are learned.
 - **进度**: quick-question topics and full-answer questions learned / practised / due
   for a retest / in all, by kind; the last few retests and how many of the earlier
   marks were right; the baseline test (three fixed questions, about every 4 weeks);

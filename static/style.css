@@ -519,3 +519,24 @@ b.off { color: var(--bad); background: #fde8e1; border-radius: 3px; padding: 0 1
 .sum-mark p { margin: 4px 0; }
 /* while repairing, the sentence is what matters: the slide and the question step aside */
 .talk-card.repairing .ans-slide, .talk-card.repairing .talk-focus-row { display: none; }
+
+/* ---------- home: three ways in; Part 1 feedback in lines (docs/UNITS.md, section 52) ---------- */
+.modes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 18px 0 10px; text-align: left; }
+.mode { display: flex; flex-direction: column; gap: 4px; padding: 16px 18px; border-radius: var(--radius); border: 1px solid var(--line); background: var(--card); cursor: pointer; font: inherit; color: var(--ink); text-align: left; }
+.mode b { font-size: 18px; }
+.mode span { color: var(--muted); font-size: 14px; }
+.mode small { color: var(--accent); font-size: 13px; min-height: 1.3em; }
+.mode:hover:not(:disabled) { border-color: var(--accent); }
+.mode.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.mode.primary span, .mode.primary small { color: rgba(255,255,255,.85); }
+.mode:disabled { opacity: .5; cursor: default; }
+@media (max-width: 640px) { .modes { grid-template-columns: 1fr; } }
+
+.quick-lines { display: grid; gap: 6px; margin-top: 10px; }
+.quick-line { background: var(--bg); border-radius: 10px; padding: 8px 12px; }
+.quick-line > summary { cursor: pointer; list-style: none; }
+.quick-line > summary::-webkit-details-marker { display: none; }
+.quick-line > summary::after { content: " · 看全文"; color: var(--muted); font-size: 13px; }
+.quick-line[open] > summary::after { content: " · 收起"; }
+.quick-line.off > summary b { color: var(--bad); }
+.quick-q { margin: 8px 0; }

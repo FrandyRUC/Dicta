@@ -25,7 +25,8 @@ Part 1 and Part 2. `docs/VISION.md` is the one-page why. Older documents are in
 | Part 1 design and question bank (32 questions, 8 topics) | PR #49, UNITS part 5 (sections 38–41), `builtin/quick.md` |
 | Part 1 code | PR #51 |
 | Simplification design: one daily line (Part 1 group + one Part 2 question), cards folded into Part 2, sentence practice moved to a library page, old docs archived | PR #52, UNITS part 6 (sections 42–50) |
-| Simplification code: home, daily flow and summary, repair step (`static/repair.js`), cards as Part 2 questions, progress page, sentence library page, README rewritten | this PR, UNITS section 51 |
+| Simplification code: home, daily flow and summary, repair step (`static/repair.js`), cards as Part 2 questions, progress page, sentence library page, README rewritten | PR #53, UNITS section 51 |
+| Three ways in (quick questions / one full answer / both); Part 1 plays the next question at once and judges in the background; shorter Part 1 feedback | this PR, UNITS section 52 |
 
 ## Next, in this order (agreed with the user)
 
