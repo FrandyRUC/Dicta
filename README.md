@@ -36,7 +36,8 @@ speaking; Esc leaves. The summary offers one more of the same, or the other kind
 
 ## Pages
 
-- **今天**: the three ways in, each saying what it holds next, and how many questions are learned.
+- **Practice**: browse the personal question bank by Topic (Behavioural, Recommendation Systems, ML System Design, ML/AI Fundamentals, Project Deep Dive) and Practice Type (Part 1 Quick Questions or Part 2 Full Answer).
+- **今天**: the current quick-start shortcuts, each saying what it holds next, and how many questions are learned.
 - **进度**: quick-question topics and full-answer questions learned / practised / due
   for a retest / in all, by kind; the last few retests and how many of the earlier
   marks were right; the baseline test (three fixed questions, about every 4 weeks);
