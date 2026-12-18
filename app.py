@@ -14,6 +14,7 @@ from config import Config
 from db import (ACHIEVEMENTS, STAGES, stuck_items, trend, Store, achievement_info, build_session, check_achievements,
                 plan_next, plan_talk, talk_progress, answer_passed,
                 plan_answers, answer_schedule, answer_progress, answer_marks, plan_quick_groups,
+                quick_progress, answer_overview, recent_retests,
                 extra_round,
                 drill_words, is_technical,
                 item_schedule, streak)
@@ -38,7 +39,7 @@ phone_compare = PhoneCompare(pronouncer.dictionary)
 transcriber = Transcriber(Config)
 judge = Judge(Config)
 deck = cards_mod.Deck(Config.CARDS_DIR)
-bank = questions_mod.Bank(Config.BEHAVIOURAL_FILE, Config.QUESTIONS_FILE)
+bank = questions_mod.Bank(Config.BEHAVIOURAL_FILE, Config.QUESTIONS_FILE, deck)
 quick_bank = questions_mod.QuickBank(Config.QUICK_FILE)
 app.logger.setLevel(logging.INFO)
 speaker = Speaker(Config, app.logger)
@@ -245,8 +246,57 @@ def api_today():
 @app.route("/api/next")
 @login_required
 def api_next():
-    """What one press of "继续" holds (see docs/UNITS.md), each sentence with its
-    place in its unit and the sentence before it."""
+    """What today's practice holds (docs/UNITS.md, section 43): one Part 1 group (with
+    up to two other groups to switch to) and the Part 2 questions offered, the first one
+    answered. Slide cards are Part 2 questions (section 45)."""
+    if bank.problems:
+        app.logger.warning("Part 2 questions skipped: %s", "; ".join(bank.problems))
+    today = store.today()
+    qs, sched = bank.questions(), answer_schedule(store.answer_rows("answer"), today)
+    answer = [_answer_offer(q, part, sched) for q, part in plan_answers(qs, sched, today)]
+    quick_groups = quick_bank.groups()
+    quick_rows = store.answer_rows("quick")
+    quick_options, remaining = [], list(quick_groups)
+    for _ in range(3):
+        picked = plan_quick_groups(remaining, quick_rows, today)
+        if not picked:
+            break
+        quick_options.append({"id": picked[0]["group"], "title": picked[0]["group_title"],
+                              "part": picked[0]["part"], "questions": picked})
+        remaining = [g for g in remaining if g["id"] != picked[0]["group"]]
+    quick = ({**quick_options[0], "options": quick_options} if quick_options else None)
+    return jsonify(answer=answer, answer_progress=answer_progress(qs, sched),
+                   quick=quick, quick_progress=quick_progress(quick_groups, quick_rows, today),
+                   day=today.isoformat(), done=today in store.done_days())
+
+
+def _answer_offer(q, part, sched):
+    out = {**q, "part": part, "hint": questions_mod.hint(q), "stage": (sched.get(q["id"]) or {}).get("stage", 0)}
+    if q["kind"] == "card":
+        out["slide_url"] = url_for("api_card_slide", card_id=q["card"])
+    return out
+
+
+@app.route("/api/answer-progress")
+@login_required
+def api_answer_progress():
+    """The progress page (docs/UNITS.md, section 46): how the questions are going."""
+    today = store.today()
+    qs, rows = bank.questions(), store.answer_rows("answer")
+    sched = answer_schedule(rows, today)
+    by_id = {q["id"]: q for q in qs}
+    retests = [{**r, "kind": (by_id.get(r["ref"]) or {}).get("kind", "")} for r in recent_retests(rows)]
+    return jsonify(quick=quick_progress(quick_bank.groups(), store.answer_rows("quick"), today),
+                   answer=answer_overview(qs, sched, today), retests=retests,
+                   streak=current_streak(), usage=store.usage_today(Config.USAGE_IDLE_SECONDS))
+
+
+@app.route("/api/recall-next")
+@login_required
+def api_recall_next():
+    """The sentence library's recall round (section 46): reviews, interaction
+    expressions and the current unit, each sentence with its place in its unit and
+    the sentence before it."""
     _, items = load_content()
     units = _content_cache["units"]
     stats = store.item_stats(Config.PASS_SCORE)
@@ -260,30 +310,53 @@ def api_next():
         cards = by_id[q["id"]]["cards"]
         if q["card"] is not None:
             q.update(text=cards[q["card"]]["text"], phrases=cards[q["card"]]["phrases"], cards=len(cards))
-    cards, talk_stats = deck.cards(), store.answer_stats("talk")
-    if deck.problems:
-        app.logger.warning("level 3 cards skipped: %s", "; ".join(deck.problems))
-    talk = [{**cards_mod.public(c), "part": part} for c, part in plan_talk(cards, talk_stats, store.today())]
-    qs, sched = bank.questions(), answer_schedule(store.answer_rows("answer"), store.today())
-    if bank.problems:
-        app.logger.warning("level 4 questions skipped: %s", "; ".join(bank.problems))
-    answer = [{**q, "part": part, "hint": questions_mod.hint(q), "stage": (sched.get(q["id"]) or {}).get("stage", 0)}
-              for q, part in plan_answers(qs, sched, store.today())]
-    quick_groups = quick_bank.groups()
-    quick_rows = store.answer_rows("quick")
-    quick_options, remaining = [], list(quick_groups)
-    for _ in range(3):
-        picked = plan_quick_groups(remaining, quick_rows, store.today())
-        if not picked:
-            break
-        quick_options.append({"id": picked[0]["group"], "title": picked[0]["group_title"],
-                              "part": picked[0]["part"], "questions": picked})
-        remaining = [g for g in remaining if g["id"] != picked[0]["group"]]
-    quick = ({**quick_options[0], "options": quick_options} if quick_options else None)
-    return jsonify(**plan, talk=talk, talk_progress=talk_progress(cards, talk_stats),
-                   answer=answer, answer_progress=answer_progress(qs, sched),
-                   quick=quick, quick_progress={"total": len(quick_groups), "started": sum(1 for g in quick_groups if any(r["ref"] in {q["id"] for q in g["questions"]} for r in quick_rows))},
-                   day=store.today().isoformat(), done=store.today() in store.done_days())
+    return jsonify(**plan, day=store.today().isoformat(), done=store.today() in store.done_days())
+
+
+# ---------- the repair step of a Part 2 answer (docs/UNITS.md, section 44) ----------
+
+@app.route("/api/repair/chinese", methods=["POST"])
+@login_required
+def api_repair_chinese():
+    """The Chinese of a corrected sentence the judge just gave, to say it from."""
+    text = ((request.get_json(silent=True) or {}).get("text") or "").strip()
+    if text not in _spoken_corrections:
+        return jsonify(error="unknown sentence"), 400
+    cached = store.translation(text)
+    if cached:
+        return jsonify(zh=cached)
+    if not translator.enabled:
+        return jsonify(error="no translation provider configured"), 404
+    try:
+        return jsonify(zh=translator.translate(text))
+    except TranslationError as exc:
+        app.logger.warning("repair translation failed: %s", exc)
+        return jsonify(error=f"translation failed: {exc}"), 502
+
+
+@app.route("/api/repair/judge", methods=["POST"])
+@login_required
+def api_repair_judge():
+    """Was the corrected sentence said from its Chinese? Judged on meaning, like recall;
+    nothing is saved: the repair step has no schedule of its own."""
+    body = request.get_json(silent=True) or {}
+    target = (body.get("target") or "").strip()
+    said = (body.get("said") or "").strip()[:2000]
+    chinese = (body.get("chinese") or "").strip()[:2000]
+    if target not in _spoken_corrections:
+        return jsonify(error="unknown sentence"), 400
+    if not said:
+        return jsonify(error="nothing said"), 400
+    if not judge.enabled:
+        return jsonify(error="没有配置 OpenAI，没法判断"), 404
+    try:
+        out = judge.judge(target, chinese, [], said)
+    except JudgeError as exc:
+        app.logger.warning("repair judge failed: %s", exc)
+        return jsonify(error="判断失败"), 502
+    if out.get("corrected"):
+        _spoken_corrections.add(out["corrected"])
+    return jsonify(out)
 
 
 def recall_state(items):

@@ -539,15 +539,6 @@ function confetti() {
   })(t0);
 }
 
-function popBadge(a) {
-  const el = document.createElement("div");
-  el.className = "pop";
-  el.innerHTML = `<span class="pop-icon">🏅</span><div><b>解锁成就：${escapeHtml(a.title)}</b><small>${escapeHtml(a.desc)}</small></div>`;
-  $("pops").appendChild(el);
-  fx.badge();
-  setTimeout(() => el.classList.add("out"), 3800);
-  setTimeout(() => el.remove(), 4400);
-}
 
 /* ---------- streak & header ---------- */
 
@@ -592,11 +583,9 @@ function todayKey() {
 }
 
 function todayQuery(extra) {
+  // the sentence library's rounds: fixed size, no settings (docs/UNITS.md, section 46)
   const q = new URLSearchParams();
   if (extra) q.set("extra", extra);
-  const nw = store.get("newPerDay", null), sz = store.get("roundSize", null);
-  if (nw !== null) q.set("new", nw);
-  if (sz !== null) q.set("size", sz);
   const s = q.toString();
   return "/api/today" + (s ? "?" + s : "");
 }
@@ -613,128 +602,114 @@ async function loadToday() {
   renderStreak(state.today.streak);
 }
 
-function renderPlanSettings() {
-  const t = state.today;
-  const nw = $("set-new"), rv = $("set-size");
-  nw.value = String(t.new_per_day);
-  if (nw.value !== String(t.new_per_day)) {   // a value not in the list
-    nw.add(new Option(String(t.new_per_day), String(t.new_per_day)));
-    nw.value = String(t.new_per_day);
-  }
-  rv.value = String(t.size);
-  if (rv.value !== String(t.size)) {
-    rv.add(new Option(String(t.size), String(t.size)));
-    rv.value = String(t.size);
-  }
+const ANSWER_KINDS = { behavioural: "行为面试题", design: "系统设计题", card: "讲卡片" };
+
+/* What today's practice holds, in a line: one Part 1 group, then one Part 2 question. */
+function dailyPlanLine(n) {
+  const parts = [];
+  if (n.quick) parts.push(`快问快答 · ${n.quick.title}${n.quick.part === "retest" ? "（复测）" : ""}`);
+  const a = (n.answer || [])[0];
+  if (a) parts.push(`完整回答 1 道 · ${ANSWER_KINDS[a.kind] || ""}${a.part === "retest" ? "（复测）" : ""}`);
+  return parts.join(" → ");
 }
 
-async function changePlan(key, value) {
-  store.set(key, Number(value));
-  await loadToday();
-  renderHome();
-}
-
-const LEVEL_NAMES = { 1: "跟读", 2: "回忆", 3: "小段回答" };
-
-/* "继续": the next unit and level, picked by the server. */
-function renderUnitsHome(n) {
-  const btn = $("btn-start");
-  const u = n.unit;
-  const unitQ = n.queue.filter((q) => q.part === "unit");
-  const level = u ? u.level : 2;
-  $("hero-kicker").textContent = n.done ? "今天已经练过 ✓ 想多练就接着来" : `闯关 · 第 ${level} 关 ${LEVEL_NAMES[level] || ""}`;
-  const talkCards = n.talk || [];
-  const quickGroup = n.quick;
-  const answerQs = n.answer || [];
-  $("hero-title").textContent = u ? `第 ${u.number} 单元 · ${u.title.split(" — ")[0]}`
-    : n.queue.length ? "互动表达" : quickGroup ? "快问快答" : talkCards.length ? "讲卡片" : "完整回答";
-  if (!u && !n.queue.length && talkCards.length) $("hero-kicker").textContent = n.done ? "今天已经练过 ✓ 想多练就接着来" : "闯关 · 第 3 关 讲卡片";
-  else if (!u && !n.queue.length && answerQs.length) $("hero-kicker").textContent = n.done ? "今天已经练过 ✓ 想多练就接着来" : "第 4 关 完整回答";
-  else if (!u && !n.queue.length && quickGroup) $("hero-kicker").textContent = n.done ? "今天已经练过 ✓ 想多练就接着来" : `第 1 部分 · ${quickGroup.part === "retest" ? "复测" : "快问快答"}`;
-  const c = n.counts, parts = [];
-  if (c.review) parts.push(`待复习 ${c.review} 句`);
-  if (c.interaction) parts.push(`互动表达 ${c.interaction} 句`);
-  if (unitQ.length) parts.push(`第 ${u.number} 单元第 ${unitQ[0].pos}–${unitQ[unitQ.length - 1].pos} 句（共 ${unitQ[0].of} 句）`);
-  if (quickGroup) parts.push(`${quickGroup.part === "retest" ? "复测" : "快问快答"} · ${quickGroup.title}`);
-  if (talkCards.length) parts.push(`讲卡片 ${talkCards.map((c) => c.id).join("、")}`);
-  if (answerQs.length) parts.push(answerQs[0].part === "retest" ? `复测 1 道（${answerQs[0].id}）` : "完整回答 1 道");
-  $("hero-plan").textContent = "这次练：" + parts.join(" · ");
-  btn.textContent = "继续";
-  btn.dataset.action = "units";
-  $("hero-hint").hidden = false;
-  $("hero-hint").textContent = quickGroup ? "回车开始 · 听完题目马上用英文答一两句；空格重听，T 看文字，S 换主题组" :
-    "回车开始 · 屏幕上给中文意思，你用英文说出来，换个说法也行；不会就按 H 看答案";
-  const design = n.units.filter((x) => x.kind === "design");
-  const inter = n.units.find((x) => x.kind === "interaction");
-  const sum = (arr, k) => arr.reduce((a, x) => a + x[k], 0);
-  const line = [`回忆过关：系统设计 ${sum(design, "recalled")} / ${sum(design, "total")} 句`];
-  if (inter) line.push(`互动表达 ${inter.recalled} / ${inter.total} 句`);
-  const tp = n.talk_progress;
-  if (tp && tp.total) line.push(`讲卡片 ${tp.passed} / ${tp.total} 张`);
-  const ap = n.answer_progress;
-  if (ap && ap.total) line.push(`完整回答 学会 ${ap.learned} / 练过 ${ap.started} / 共 ${ap.total} 道`);
-  $("hero-units").hidden = false;
-  $("hero-units").textContent = line.join(" · ");
-}
-
+/* Home: one button (docs/UNITS.md, section 43). */
 function renderHome() {
+  const n = state.next;
   const t = state.today;
-  if (!t) return;
-  const units = state.next && (state.next.queue.length || (state.next.talk || []).length || state.next.quick || (state.next.answer || []).length) ? state.next : null;
-  $("hero-units").hidden = true;
-  $("hero").querySelector(".plan-settings").hidden = !!units;
-  if (units) {
-    renderUnitsHome(units);
-    const u = t.usage || {};
-    $("hero-usage").hidden = !u.active_s;
-    $("hero-usage").textContent = `今天已经练了 ${fmtDuration(u.active_s)}，其中开口 ${fmtDuration(u.speech_s)}`;
-    renderLegend($("legend"));
-    renderMap($("home-map"));
-    return;
-  }
-  const c = t.counts;
-  const n = t.queue.length;
+  if (!n) return;
   const btn = $("btn-start");
-  if (n) {
-    const parts = [];
-    if (c.review) parts.push(`复习 ${c.review}`);
-    if (c.new) parts.push(`新句 ${c.new}`);
-    if (c.weak) parts.push(`回炉 ${c.weak}`);
-    const minutes = Math.max(2, Math.round((n * 30) / 60));
-    $("hero-kicker").textContent = t.done ? "今天的任务已完成 ✓ 这是加练的一组" : "今天的练习 · 练完一组就算完成";
-    $("hero-title").textContent = `${n} 句，约 ${minutes} 分钟`;
-    $("hero-plan").textContent = parts.join(" · ") +
-      (t.reviews_left ? `（还有 ${t.reviews_left} 句复习在后面几组）` : "");
-    btn.textContent = t.attempts_today && !t.done ? "继续今天的练习" : "开始今天的练习";
-    btn.dataset.action = "start";
+  const has = !!(n.quick || (n.answer || []).length);
+  if (has) {
+    $("hero-kicker").textContent = n.done ? "今天已经练过 ✓ 想多练就再来一次" : "今天的练习";
+    $("hero-title").textContent = n.quick ? "约 12–15 分钟" : "约 8 分钟";
+    $("hero-plan").textContent = dailyPlanLine(n);
+    btn.textContent = "开始";
+    btn.dataset.action = "daily";
     $("hero-hint").hidden = false;
-    $("hero-hint").textContent = "回车开始 · 标准发音放完会自动录音，说完自动打分，中间想一想不会被打断 · 也可以按住 R 说，松开就打分";
+    $("hero-hint").textContent = "回车开始 · 题目只放声音，听完马上用英文答；答完看反馈，修一修，再答一遍";
   } else {
-    $("hero-kicker").textContent = t.done ? "今天的任务完成了 ✓" : "今天没有到期的句子";
-    $("hero-title").textContent = t.done ? `连续 ${t.streak} 天` : "可以加练一组";
-    const x = t.extra_round || { queue: [], counts: {} };
-    if (t.new_left) {
-      $("hero-plan").textContent = `还有 ${t.new_left} 个新句没学。想多练就再来一组。`;
-      btn.textContent = `再来一组（+${t.new_per_day} 新句）`;
-      btn.dataset.action = "more";
-    } else if (x.queue.length) {
-      $("hero-plan").textContent = extraPlan(x);
-      btn.textContent = `加练一组（${x.queue.length} 句）`;
-      btn.dataset.action = "extra";
-    } else {
-      $("hero-plan").textContent = "所有句子都学过了，复习会按时间自动出现。";
-      btn.textContent = "回顾进度";
-      btn.dataset.action = "progress";
-    }
+    $("hero-kicker").textContent = n.done ? "今天练过了 ✓" : "今天的练习";
+    $("hero-title").textContent = "题库练完了";
+    $("hero-plan").textContent = "到期的复测会自己回来。现在可以去句子库练句子，或者往题库里加题。";
+    btn.textContent = "去句子库";
+    btn.dataset.action = "library";
     $("hero-hint").hidden = true;
   }
-  const u = t.usage || {};
+  const line = [];
+  const qp = n.quick_progress, ap = n.answer_progress;
+  if (qp && qp.total) line.push(`快问快答 学会 ${qp.learned} / 练过 ${qp.started} / 共 ${qp.total} 组`);
+  if (ap && ap.total) line.push(`完整回答 学会 ${ap.learned} / 练过 ${ap.started} / 共 ${ap.total} 道`);
+  $("hero-units").hidden = !line.length;
+  $("hero-units").textContent = line.join(" · ");
+  const u = (t && t.usage) || {};
   $("hero-usage").hidden = !u.active_s;
   $("hero-usage").textContent = `今天已经练了 ${fmtDuration(u.active_s)}，其中开口 ${fmtDuration(u.speech_s)}`;
-  renderPlanSettings();
-  renderLegend($("legend"));
-  renderMap($("home-map"));
 }
+
+/* ---------- today's practice (docs/UNITS.md, section 43) ----------
+   One Part 1 group, then one Part 2 question as a loop, then a short summary.
+   "再来一道" answers one more Part 2 question. Leaving (Esc) goes home. */
+async function startDaily(again = false) {
+  let n;
+  try { n = await api("/api/next"); } catch (e) { toast(e.message); return; }
+  state.next = n;
+  const day = { quick: [], answers: [] };
+  if (!n.quick && !(n.answer || []).length) { renderHome(); toast("题库练完了，可以去句子库"); return; }
+  if (!again && n.quick && typeof runQuickGroup === "function") {
+    day.quick = await runQuickGroup(n.quick);
+    if (quick.left || state.view !== "answer") { await dailyDone(day); switchView("home"); return; }
+  }
+  if ((n.answer || []).length && typeof runAnswers === "function") {
+    day.answers = await runAnswers(n.answer);
+    if (ans.left || state.view !== "answer") { await dailyDone(day); switchView("home"); return; }
+  }
+  await dailyDone(day);
+  showDailySummary(day, again);
+}
+
+async function dailyDone(day) {
+  if (!day.quick.length && !day.answers.length) return;
+  try { renderStreak((await api("/api/day-done", { method: "POST" })).streak); } catch { /* not counted, then */ }
+}
+
+function showDailySummary(day, again) {
+  stopSpeech();
+  switchView("summary");
+  $("sum-title").textContent = again ? "这一道练完了 🎉" : "今天的练习完成了 🎉";
+  $("sum-sub").textContent = "过几天这些题会回来复测，到时候什么都不看再答一次。";
+  const stats = [];
+  if (day.quick.length) {
+    const said = day.quick.filter((a) => !a.missed);
+    const ok = day.quick.filter((a) => a.res && a.res.judge && a.res.judge.content_ok).length;
+    const avg = said.length ? said.reduce((x, a) => x + a.reaction, 0) / said.length : null;
+    stats.push(["快问快答", `${ok} / ${day.quick.length} 答到点`, avg !== null ? `平均 ${avg.toFixed(1)} 秒开口` : ""]);
+  }
+  for (const r of day.answers) {
+    const fixed = r.fixed ? r.fixed.filter(Boolean).length : null;
+    stats.push(["完整回答", ANSWER_KINDS[r.kind] || r.id,
+      r.marks.length ? (fixed === null ? `标了 ${r.marks.length} 处` : `标了 ${r.marks.length} 处，重答改对 ${fixed} 处`) : (r.passed ? "过关，没有要改的" : "")]);
+  }
+  $("sum-stats").innerHTML = stats.map(([k, v, note]) =>
+    `<div class="stat"><span>${k}</span><b>${escapeHtml(v)}</b>${note ? `<small>${escapeHtml(note)}</small>` : ""}</div>`).join("");
+  const marks = day.answers.flatMap((r) => r.marks.map((m, i) => ({ ...m, ok: r.fixed ? !!r.fixed[i] : null })));
+  const best = $("sum-best");
+  if (marks.length) {
+    best.hidden = false;
+    best.innerHTML = `<h2>这次标出来的地方</h2>${marks.map((m) => `<div class="sum-mark">
+        ${m.said ? `<p class="fb-said">${m.ok === null ? "" : m.ok ? "✓ " : "✗ "}${diffHtml(m.said, m.better)}</p>` : ""}
+        <p class="fb-better">${escapeHtml(m.better)} <button class="btn small ans-play" data-say="${escapeHtml(m.better)}" title="听一下">🔊</button></p>
+      </div>`).join("")}`;
+  } else best.hidden = true;
+  $("sum-ups").hidden = true;
+  $("sum-badges").hidden = true;
+  $("btn-sum-more").hidden = true;
+  const primary = $("btn-sum-primary");
+  primary.textContent = "再来一道";
+  primary.onclick = () => startDaily(true);
+}
+
+/* ---------- the sentence library (docs/UNITS.md, section 46) ---------- */
 
 /* What a practice-more round holds, in a line. */
 function extraPlan(x) {
@@ -746,11 +721,11 @@ function extraPlan(x) {
   return "系统已经挑好了：" + parts.join("，") + "。";
 }
 
-/* Practise more once today is done: the round the server picked. */
+/* Practise more once the day's rounds are done: the round the server picked. */
 async function startExtra() {
   await loadToday();
   const x = state.today.extra_round;
-  if (!x || !x.queue.length) { renderHome(); return; }
+  if (!x || !x.queue.length) { toast("没有可以加练的句子"); return; }
   startSession({ mode: "extra", queue: x.queue.map((q) => ({ ...q })), pos: 0 });
 }
 
@@ -759,41 +734,25 @@ async function moreRound() {
   store.set(k, store.get(k, 0) + ((state.today && state.today.new_per_day) || 8));
   await loadToday();
   if (state.today.queue.length) startToday();
-  else { renderHome(); toast("没有更多新句了"); }
+  else { toast("没有更多新句了"); }
 }
 
-/* ---------- sessions ---------- */
+/* A shadowing round from the library: due sentences and new ones, else more. */
+async function startShadow() {
+  await loadToday();
+  const t = state.today;
+  if (t.queue.length) startToday();
+  else if (t.new_left) moreRound();
+  else if (t.extra_round && t.extra_round.queue.length) startExtra();
+  else toast("所有句子都学过了，复习会按时间自动出现");
+}
 
-/* One press of "继续": review, interaction expressions, the current unit. */
+/* A recall round from the library: reviews, interaction expressions, the current unit. */
 async function startUnits() {
-  try { state.next = await api("/api/next"); } catch (e) { toast(e.message); return; }
-  const n = state.next;
-  const cards = n.talk || [];
-  const quickGroup = n.quick;
-  const answers = n.answer || [];
-  if (!n.queue.length) {
-    // Warm up with Part 1 before the longer Part 2 answer.
-    let did = false;
-    if (quickGroup && typeof runQuickGroup === "function") {
-      did = (await runQuickGroup(quickGroup)).length > 0;
-      if (state.view !== "answer") return;
-    }
-    if (cards.length && typeof runTalk === "function") {
-      did = (await runTalk(cards)).length > 0 || did;
-      if (state.view !== "talk") return;            // left for another page
-    }
-    if (answers.length && typeof runAnswers === "function") {
-      did = (await runAnswers(answers)).length > 0 || did;
-      if (state.view !== "answer") return;
-    }
-    if (did) {
-      try { renderStreak((await api("/api/day-done", { method: "POST" })).streak); } catch { /* not counted, then */ }
-    }
-    if (quickGroup || cards.length || answers.length) { switchView("home"); return; }
-    renderHome();
-    return;
-  }
-  startSession({ mode: "units", queue: n.queue.map((q) => ({ ...q })), pos: 0, wasDone: !!n.done, talk: cards, quick: quickGroup, answers });
+  try { state.recallNext = await api("/api/recall-next"); } catch (e) { toast(e.message); return; }
+  const n = state.recallNext;
+  if (!n.queue.length) { toast("现在没有要回忆的句子"); return; }
+  startSession({ mode: "units", queue: n.queue.map((q) => ({ ...q })), pos: 0, wasDone: true });
 }
 
 function startToday() {
@@ -1906,10 +1865,7 @@ async function afterScore(rec, result, blob) {
   // passed with words marked red: leave time to see which ones
   const redWords = passed && result.problems && result.problems.size > 0;
   if (redWords) pause = Math.max(pause, 2500);
-  if (saved && saved.achievements.length) {
-    for (const a of saved.achievements) { if (s) s.badges.push(a); setTimeout(() => popBadge(a), 600); }
-    pause += 500;
-  }
+  // achievements are still counted on the server, no longer shown (docs/UNITS.md, section 46)
 
   if (rec.gen !== state.autoGen && state.auto) {
     // the card changed or the user took over while scoring
@@ -2510,31 +2466,8 @@ async function finishSession(completed) {
   stopSpeech();
   if (state.recording) await stopRecording();
   s.completed = completed;
+  // sentence library rounds do not count as the day's practice (docs/UNITS.md, section 43)
   if ((s.mode === "today" || s.mode === "extra" || s.mode === "units") && completed && s.done.size) {
-    if (s.mode === "today" || s.mode === "units") {
-      try {
-        const r = await api("/api/day-done", { method: "POST" });
-        renderStreak(r.streak);
-        for (const a of r.achievements) { s.badges.push(a); setTimeout(() => popBadge(a), 900); }
-      } catch (e) { toast(e.message); }
-    }
-    // level 3: the slide cards of the round, after its recall cards
-    if (s.mode === "units" && s.talk && s.talk.length && !s.talkDone && typeof runTalk === "function") {
-      s.talkDone = true;
-      s.talkResults = await runTalk(s.talk);
-      if (state.view !== "talk") return;          // left for another page
-    }
-    if (s.mode === "units" && s.quick && !s.quickDone && typeof runQuickGroup === "function") {
-      s.quickDone = true;
-      s.quickResults = await runQuickGroup(s.quick);
-      if (state.view !== "answer") return;
-    }
-    // level 4: one full answer after that
-    if (s.mode === "units" && s.answers && s.answers.length && !s.answersDone && typeof runAnswers === "function") {
-      s.answersDone = true;
-      s.answerResults = await runAnswers(s.answers);
-      if (state.view !== "answer") return;
-    }
     // a minute on the top problem words, then the summary of both
     if (await startTailDrill(s)) return;
   }
@@ -2597,11 +2530,11 @@ function renderSummary(s, sum) {
     ? state.sections.find((x) => x.number > s.section) : null;
   let title = "先练到这里";
   if (s.completed) {
-    if (s.mode === "today") title = s.wasDone ? "这一组练完了 🎉" : "今天的任务完成了 🎉";
+    if (s.mode === "today") title = "这一组练完了 🎉";
     else if (s.mode === "free") title = `第 ${s.section} 节练完了 🎉`;
     else if (s.mode === "list") title = "这几句练完了";
     else if (s.mode === "extra") title = "加练完成 🎉";
-    else if (s.mode === "units") title = s.wasDone ? "这一组练完了 🎉" : "今天的任务完成了 🎉";
+    else if (s.mode === "units") title = "这一组练完了 🎉";
     else title = "问题词练完了 🎉";
   }
   $("sum-title").textContent = title;
@@ -2650,11 +2583,7 @@ function renderSummary(s, sum) {
     }).join("")}</ul>`;
   } else ups.hidden = true;
 
-  const badges = $("sum-badges");
-  if (s.badges.length) {
-    badges.hidden = false;
-    badges.innerHTML = `<h2>新成就</h2><div class="badges">${s.badges.map(badgeHtml).join("")}</div>`;
-  } else badges.hidden = true;
+  $("sum-badges").hidden = true;
 
   const primary = $("btn-sum-primary");
   if (s.mode === "drill") {
@@ -2663,8 +2592,8 @@ function renderSummary(s, sum) {
   } else if (s.mode === "free" && s.completed && nextSec) {
     primary.textContent = `继续第 ${nextSec.number} 节`;
     primary.onclick = () => startFree(nextSec.number);
-  } else if (state.next && state.next.queue.length) {
-    primary.textContent = s.mode === "units" && !s.completed ? "接着练" : "继续";
+  } else if (s.mode === "units") {
+    primary.textContent = s.completed ? "再来一组回忆" : "接着练";
     primary.onclick = startUnits;
   } else if (s.mode === "today" && !s.completed) {
     primary.textContent = "接着练";
@@ -2680,28 +2609,76 @@ function renderSummary(s, sum) {
     primary.textContent = `加练一组（${state.today.extra_round.queue.length} 句）`;
     primary.onclick = startExtra;
   } else {
-    primary.textContent = "回顾进度";
-    primary.onclick = () => switchView("progress");
+    primary.textContent = "回句子库";
+    primary.onclick = () => switchView("library");
   }
 }
 
-function badgeHtml(a) {
-  return `<div class="badge"><span>🏅</span><b>${escapeHtml(a.title)}</b><small>${escapeHtml(a.desc)}</small></div>`;
-}
 
 /* ---------- progress view ---------- */
+
+/* ---------- progress: how the questions are going (docs/UNITS.md, section 46) ---------- */
+
+const KIND_ORDER = ["behavioural", "design", "card"];
 
 async function renderProgress() {
   await flushActivity();
   renderAssessEntry();
-  const p = await api("/api/progress");
-  const t = p.totals;
+  const p = await api("/api/answer-progress");
   renderStreak(p.streak);
+  const learned = Object.values(p.answer).reduce((x, k) => x + k.learned, 0);
+  const due = Object.values(p.answer).reduce((x, k) => x + k.due, 0);
   $("stats").innerHTML = [
+    ["连续", `${p.streak} 天`],
+    ["今天练了", fmtDuration(p.usage.active_s), `开口 ${fmtDuration(p.usage.speech_s)}`],
+    ["完整回答学会", `${learned} 道`],
+    ["待复测", `${due} 道`],
+  ].map(([k, v, note]) => `<div class="stat"><span>${k}</span><b>${v}</b>${note ? `<small>${note}</small>` : ""}</div>`).join("");
+  const q = p.quick;
+  $("prog-quick").textContent = q.total
+    ? `学会 ${q.learned} 组 · 练过 ${q.started} 组 · 共 ${q.total} 组（一组 4 题）`
+    : "还没有快问快答的题。";
+  const kinds = KIND_ORDER.filter((k) => p.answer[k]).concat(Object.keys(p.answer).filter((k) => !KIND_ORDER.includes(k)));
+  $("prog-answer").innerHTML = kinds.length
+    ? `<tr><th></th><th>学会</th><th>练过</th><th>待复测</th><th>共</th></tr>` + kinds.map((k) => {
+      const x = p.answer[k];
+      return `<tr><td>${ANSWER_KINDS[k] || k}</td><td>${x.learned}</td><td>${x.started}</td><td>${x.due}</td><td>${x.total}</td></tr>`;
+    }).join("")
+    : `<tr><td>还没有题。</td></tr>`;
+  $("prog-retests-block").hidden = !p.retests.length;
+  $("prog-retests").innerHTML = p.retests.map((r) =>
+    `<li><span>${shortDate(r.day)}</span> ${ANSWER_KINDS[r.kind] || ""} ${escapeHtml(r.ref)}：上次标的 ${r.of} 处，这次说对 ${r.fixed} 处${r.fixed === r.of && r.content_ok ? " ✓" : ""}</li>`).join("");
+  api("/api/trend").then((r) => { state.trend = r.days; renderUsageChart(r.days); }).catch(() => {});
+}
+
+/* ---------- the sentence library page ---------- */
+
+async function renderLibrary() {
+  await flushActivity();
+  const [p] = await Promise.all([api("/api/progress"), loadToday()]);
+  const t = p.totals;
+  const today = state.today;
+  const c = today.counts || {};
+  const due = [];
+  if (c.review) due.push(`复习 ${c.review} 句`);
+  if (c.new) due.push(`新句 ${c.new}`);
+  if (c.weak) due.push(`回炉 ${c.weak}`);
+  $("lib-shadow-text").textContent = today.queue.length
+    ? `听标准发音，跟着读，马上打分。下一组：${due.join(" · ")}。`
+    : "听标准发音，跟着读，马上打分。现在没有到期的句子，可以加练一组。";
+  api("/api/recall-next").then((r) => {
+    state.recallNext = r;
+    const rc = r.counts || {};
+    const parts = [];
+    if (rc.review) parts.push(`到期 ${rc.review} 张`);
+    if (rc.interaction) parts.push(`互动表达 ${rc.interaction} 句`);
+    if (rc.unit) parts.push(`单元 ${rc.unit} 张`);
+    $("lib-recall-text").textContent = "看中文说英文，按意思判断。" + (parts.length ? `下一组：${parts.join(" · ")}。` : "现在没有要回忆的句子。");
+  }).catch(() => {});
+  $("lib-stats").innerHTML = [
     ["★★ 说顺", `${t.stages[2] + t.stages[3] + t.stages[4]} / ${t.total}`],
     ["★ 会读", `${t.stages[1]}`],
-    ["连续", `${p.streak} 天`],
-    ["今天练了", fmtDuration(p.usage.active_s), `开口 ${fmtDuration(p.usage.speech_s)} · 录音 ${p.today} 次`],
+    ["今天录音", `${p.today} 次`],
   ].map(([k, v, note]) => `<div class="stat"><span>${k}</span><b>${v}</b>${note ? `<small>${note}</small>` : ""}</div>`).join("");
 
   renderLegend($("legend2"));
@@ -2718,10 +2695,6 @@ async function renderProgress() {
       <span class="secnum">${smooth} / ${s.total}</span>
     </button>`;
   }).join("");
-
-  const locked = Math.max(0, p.achievements_total - p.achievements.length);
-  $("badges").innerHTML = p.achievements.map(badgeHtml).join("") +
-    (locked ? `<div class="badge locked"><span>🔒</span><b>还有 ${locked} 个</b><small>练下去就知道是什么</small></div>` : "");
 
   state.stuck = p.stuck;
   $("stuck-block").hidden = !p.stuck.length;
@@ -2910,15 +2883,20 @@ function reloadIfSafe() {
 
 function switchView(name) {
   state.view = name;
+  const fromLibrary = ["practice", "summary"].includes(name) && state.session && state.session.mode !== "daily";
   for (const t of document.querySelectorAll(".tab"))
     t.classList.toggle("active", t.dataset.view === name || (name === "assess" && t.dataset.view === "progress") ||
-      (!["progress", "check", "assess"].includes(name) && t.dataset.view === "home"));
-  for (const v of ["home", "practice", "summary", "progress", "check", "assess", "talk", "answer"]) $("view-" + v).hidden = v !== name;
+      (fromLibrary && t.dataset.view === "library") ||
+      (!fromLibrary && !["progress", "check", "assess", "library"].includes(name) && t.dataset.view === "home"));
+  const menu = $("more-menu");
+  if (menu) menu.open = false;
+  for (const v of ["home", "practice", "summary", "progress", "library", "check", "assess", "talk", "answer"]) $("view-" + v).hidden = v !== name;
   if (name !== "assess" && typeof cancelAssessAnswer === "function") cancelAssessAnswer();
   if (name !== "talk" && typeof cancelTalk === "function") cancelTalk();
   if (name !== "answer" && typeof cancelAnswer === "function") cancelAnswer();
   if (name !== "practice") { cancelAuto(); stopSpeech(); }
   if (name === "progress") renderProgress().catch((e) => toast(e.message));
+  if (name === "library") renderLibrary().catch((e) => toast(e.message));
   if (name === "home") loadToday().then(renderHome).catch((e) => toast(e.message));
   reloadIfSafe();
 }
@@ -2944,13 +2922,12 @@ function wire() {
   });
   $("btn-start").addEventListener("click", () => {
     const a = $("btn-start").dataset.action;
-    if (a === "units") startUnits();
-    else if (a === "more") moreRound();
-    else if (a === "extra") startExtra();
-    else if (a === "progress") switchView("progress");
-    else startToday();
+    if (a === "daily") { state.session = null; startDaily(); }
+    else if (a === "library") switchView("library");
   });
-  for (const id of ["home-map", "progress-map"]) {
+  $("btn-lib-shadow").addEventListener("click", startShadow);
+  $("btn-lib-recall").addEventListener("click", startUnits);
+  for (const id of ["progress-map"]) {
     $(id).addEventListener("click", (e) => {
       const b = e.target.closest(".tile");
       if (!b) return;
@@ -2978,14 +2955,13 @@ function wire() {
     if (it) { cancelAuto(); speak(it.example); }
   });
   $("sum-best").addEventListener("click", (e) => {
+    const say = e.target.closest("[data-say]"); if (say) { speak(say.dataset.say, "sentence"); return; }
     const r = e.target.closest("[data-rec]"); if (r) playRecording(r.dataset.rec);
     const m = e.target.closest("[data-model]");
     if (m) { const it = state.byId.get(m.dataset.model); if (it) speak(it.example); }
   });
   $("btn-sum-home").addEventListener("click", () => switchView("home"));
   wireTrendHover();
-  $("set-new").addEventListener("change", (e) => changePlan("newPerDay", e.target.value));
-  $("set-size").addEventListener("change", (e) => changePlan("roundSize", e.target.value));
 
   $("btn-auto").addEventListener("click", () => setAuto(!state.auto));
   $("btn-hint").addEventListener("click", peekAnswer);

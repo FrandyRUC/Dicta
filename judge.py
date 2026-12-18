@@ -158,7 +158,7 @@ class Judge:
         model = self.config.OPENAI_TEXT_MODEL
         reply = self.call(answer_prompt(question, marks, said), self.config.OPENAI_API_KEY, model, tier=None,
                           timeout=30, instructions=ANSWER_INSTRUCTIONS)
-        out = parse_answer_reply(reply, len(question.get("points") or []) if question["kind"] == "design" else 0, len(marks))
+        out = parse_answer_reply(reply, len(question.get("points") or []) if question["kind"] in ("design", "card") else 0, len(marks))
         out["model"] = model
         return out
 
@@ -316,14 +316,23 @@ def _marks_text(marks):
                      for n, m in enumerate(marks, 1))
 
 
+def _question_line(question):
+    """A slide card is judged as a design question about the part of the slide shown."""
+    if question.get("kind") == "card":
+        part = question.get("title", "") + (f" — {question['focus']}" if question.get("focus") else "")
+        return "design", f"{question['text']} (The part of the slide being explained: {part})"
+    return question["kind"], question["text"]
+
+
 def answer_prompt(question, marks, said):
     points = "\n".join(f"{n}. {p}" for n, p in enumerate(question.get("points") or [], 1)) or "(none)"
-    return (f"KIND: {question['kind']}\nQUESTION: {question['text']}\nPOINTS:\n{points}\n"
+    kind, text = _question_line(question)
+    return (f"KIND: {kind}\nQUESTION: {text}\nPOINTS:\n{points}\n"
             f"MARKS:\n{_marks_text(marks)}\nSAID: {said}")
 
 
 def redo_prompt(question, marks, said):
-    return f"QUESTION: {question['text']}\nMARKS:\n{_marks_text(marks)}\nSAID: {said}"
+    return f"QUESTION: {_question_line(question)[1]}\nMARKS:\n{_marks_text(marks)}\nSAID: {said}"
 
 
 def _bools(value, n):

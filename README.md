@@ -1,32 +1,51 @@
 # Dicta
 
-Practise saying interview English until it comes out on the first try.
+Practise answering interview questions out loud in English, a little every day.
 
-Dicta turns a Markdown table of expressions into a speaking drill: listen to a
-model reading of each example sentence, record yourself, get a pronunciation
-score with the words to fix marked on the sentence, and watch how many
-sentences you can now say smoothly.
+Dicta plays an interview question, records your answer, and shows what to fix on
+your own words. You fix the marked sentences, answer again, and the question comes
+back a few days later to see whether the fix stuck.
 
-## Features
+## Daily practice
 
-- **One short round a day**: "开始今天的练习" gives a round of about 10 sentences (5 minutes): about half new sentences (top 25 first, then high priority, then the rest; never back to the start), the rest due reviews, alternating. One round completes the day; the summary offers the next round straight away. Round size and new sentences per day are set on the home page
-- **A minute on problem words after each round**: the top 4 problem words follow automatically, then one summary covers both
-- **Sentences that keep failing rest**: missed on more days, they come back after 1, 2, 4, then 7 days instead of daily, and are listed on the progress page as stuck
-- **30-day trend**: sentences said smoothly so far, and the daily average score
-- **Hands-free loop**: the model reading plays, recording starts by itself, stops by itself once you have finished (a short pause once the end of the sentence is heard; a longer one if you stop part-way, which is usually thinking), is scored, and a pass moves on; a miss gets one more listen-and-try, then comes back a few sentences later
-- **Stages instead of statuses**: ☆ new → ★ read once (passed one day) → ★★ said smoothly (passed again on a later day). Every card says what the next step is. Reviews come back after 1, 3, 7, 14, then 30 days
-- **Sentence translation, folded away**: press T to see the Chinese of the example sentence (made by OpenAI the first time, then kept), with the expression's meaning and notes underneath
-- **Light the map**: every sentence is a tile that turns from grey to gold as it moves up the stages
-- **Small rewards**: sound and animation on a pass, a first-try combo counter, a bigger celebration on each stage up, a daily streak (one missed day in seven is forgiven), achievements, and a summary that replays your first and latest recording of the sentence you improved most
-- **Expression bank from Markdown**: reads your own notes (see `content/sample.md` for the format) and picks up edits when the file changes
-- **Natural model reading**: Azure or OpenAI neural voices, generated once per sentence and cached; click a word, or rest the pointer on it, to hear it alone; toggle slow speed. Without either key it falls back to the browser's voice
-- **Scoring**: with Azure Speech (see below), Azure pronunciation assessment against the sentence: overall score, accuracy per sound (the sounds to watch are marked in the correct IPA), fluency (pace and where you paused), completeness, and intonation/rhythm (unexpected or missing pauses, flat intonation). Without Azure, an OpenAI or browser transcript decides which words were said; words heard as a similar-sounding word count as near misses, judged by dictionary phones, passing at 80
-- **Talk about a slide (level 3)**: after the recall cards, two cards from your own slide deck. The slide and the part to talk about are shown, recording starts by itself, and you talk for about 30 seconds in English. The AI judge says which of the card's three key points came across and gives at most two suggestions, in a content column and a language column. Not passed: once more with the points in view (practice). Stuck: H, or 10 seconds of silence, shows the points. Cards live in your content folder (see below), not in this repository
-- **Free practice**: any section from the progress page or the map; finishing a section offers the next one
-- **Problem-word drill**: words marked wrong in sentences are listed on the progress page; click one to drill words on their own (hear it, see its IPA, say it, two correct in a row clears it). Clicking any word in a sentence also shows its IPA. IPA comes from the CMU Pronouncing Dictionary (bundled in `vendor/cmudict`); words it lacks, like model names, are asked of the OpenAI model once. Cleared words leave the list until they go wrong in a sentence again. Small function words are left out, since missing them is usually the recogniser, not you
-- **Keyboard**: Enter start / carry on, Space play/pause, R record/stop (or hold R, or the record button, while speaking and let go to score at once), P replay mine, T Chinese, E read the expression, S slow, A automatic mode on/off, ← → move, Esc stop
+One button, about 12–15 minutes (docs/UNITS.md, part 6):
 
-> This list still describes the sentence practice that came first. Daily practice is being simplified to answering interview questions (quick questions, then one full answer); sentence practice moves to its own library page. See `docs/UNITS.md` part 6 and `docs/NEXT.md`; this section is rewritten with that change.
+1. **Quick questions**: four short questions on one topic, heard and answered in a
+   sentence or two each. The time from the end of the question to your first word
+   is recorded. Feedback comes after all four: which answers hit the point, and at
+   most two marks on your English. Only the questions with a mark or a miss are
+   answered again.
+2. **One full answer**: one question, answered in one to two minutes. A
+   behavioural question, a system design question, or a slide card from your own
+   deck (the slide is shown and you walk through the marked part). The feedback is
+   the content in one sentence, your whole answer with every change marked, and at
+   most two marks to work on.
+3. **Repair**: each marked sentence, in its corrected form, is shadowed (scored by
+   Azure when it is set up) and then said from its Chinese meaning (judged on
+   meaning, when OpenAI is set up).
+4. **Answer again**: the same question, only the two marks are checked.
+
+Questions come in a fixed order with nothing to choose: retests that are due, then
+questions not yet fixed, then new ones (the three kinds take turns). A question is
+retested 3 days later and again 2 weeks after that; answered well both times, it is
+learned. S switches to another question or quick-question topic before you start
+speaking; Esc leaves. "再来一道" after the summary answers one more question.
+
+## Pages
+
+- **今天**: the button, one line on what today holds, and how many questions are learned.
+- **进度**: quick-question topics and full-answer questions learned / practised / due
+  for a retest / in all, by kind; the last few retests and how many of the earlier
+  marks were right; the baseline test (three fixed questions, about every 4 weeks);
+  minutes practised a day.
+- **句子库**: the sentence practice Dicta started with, opened when you want it:
+  shadowing rounds of 10 sentences (model reading, record, pronunciation score with
+  the sounds to fix), recall (say a sentence from its Chinese), interaction
+  expressions, problem words, the sentence map and its charts.
+- **⋯ → 自检**: tests each step from the model voice to scoring when something seems off.
+
+Keyboard in an answer: Enter start / finish / next, Space hear the question again,
+T show its text, H a hint (that answer counts as practice), S another question, Esc leave.
 
 ## Azure pronunciation assessment (recommended for scoring)
 
@@ -70,7 +89,7 @@ AZURE_SPEECH_REGION=westus2
 | Variable | Default | Description |
 |---|---|---|
 | `CONTENT_FILE` | `content/sample.md` | Markdown file holding the expression tables |
-| `CARDS_DIR` | `content/cards` | Level 3 cards: `cards.md` and `slides/NN.png`; level 3 is off when the folder is missing |
+| `CARDS_DIR` | `content/cards` | Slide cards: `cards.md` and `slides/NN.png`; no cards are offered when the folder is missing |
 | `DATABASE` | `data/dicta.db` | SQLite file for practice records |
 | `DICTA_PASSWORD` | empty | Single password; empty means no login |
 | `SECRET_KEY` | `dev-dicta` | Session signing key; set it when a password is used |
@@ -87,8 +106,8 @@ AZURE_SPEECH_REGION=westus2
 | `TTS_PROVIDER` | `auto` | `auto`, `azure`, `openai` or `browser` |
 | `AUDIO_DIR` | `data/audio` | Cache of generated readings |
 | `PASS_SCORE` | `80` | A recording at or above this passes (`MASTERY_SCORE` still works) |
-| `NEW_PER_DAY` | `8` | New sentences in today's round |
-| `SESSION_SIZE` | `10` | Sentences in one round (about 5 minutes); the home page can change it |
+| `NEW_PER_DAY` | `8` | New sentences in a shadowing round of the sentence library |
+| `SESSION_SIZE` | `10` | Sentences in one shadowing round of the sentence library |
 | `RECORDINGS_DIR` | `data/recordings` | First and latest recording of each sentence |
 
 Keys stay on the server: the browser only receives a short-lived Azure
@@ -101,9 +120,9 @@ If one clip sounds wrong, regenerate it:
 python tts.py forward --fresh
 ```
 
-## Level 3 cards
+## Slide cards
 
-Put the cards in a `cards/` folder inside your content folder:
+Slide cards are Part 2 questions. Put them in a `cards/` folder inside your content folder:
 
 ```
 cards/
@@ -112,8 +131,8 @@ cards/
 ```
 
 With Docker, that is `$CONTENT_DIR/cards/`, which the container already sees as
-`/app/content/cards`. Practice records are kept by card id, so editing the key
-points keeps them. A card with a missing image or without exactly three points is
+`/app/content/cards`. Practice records are kept by card id (as `card-<id>`), so
+editing the key points keeps them. A card with a missing image or without exactly three points is
 skipped; the server log says which.
 
 ## Docker

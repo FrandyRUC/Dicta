@@ -1081,6 +1081,22 @@ def answer_marks(rows, ref, today, redo):
 def plan_quick_groups(groups, rows, today):
     """Pick one four-question Part 1 topic; retests are scheduled for the whole group."""
     iso = _day(today).isoformat()
+    states = quick_states(groups, rows, today)
+    due = [g for g in groups if (s := states[g["id"]])["stage"] and not s["learned"]
+           and not s["tried_today"] and s["due"] and s["due"] <= iso]
+    due.sort(key=lambda g: (not states[g["id"]]["failed"], states[g["id"]]["due"]))
+    fresh = [g for g in groups if not states[g["id"]]["stage"] and not states[g["id"]]["tried_today"]]
+    chosen = (due or fresh)
+    if not chosen:
+        return []
+    g = chosen[0]
+    part = "retest" if states[g["id"]]["stage"] else "new"
+    return [{**q, "part": part, "stage": states[g["id"]]["stage"]} for q in g["questions"]]
+
+
+def quick_states(groups, rows, today):
+    """{group id: {"stage", "due", "tried_today", "learned", "failed"}} for Part 1."""
+    iso = _day(today).isoformat()
     attempts = {}
     for r in rows:
         attempts.setdefault(r["ref"], []).append(r)
@@ -1111,13 +1127,45 @@ def plan_quick_groups(groups, rows, today):
                 _day(day) + timedelta(days=3 if state["stage"] == 1 else 14)).isoformat()
         state["tried_today"] = any(r["day"] == iso for qid in ids for r in attempts.get(qid, []))
         states[group["id"]] = state
-    due = [g for g in groups if (s := states[g["id"]])["stage"] and not s["learned"]
-           and not s["tried_today"] and s["due"] and s["due"] <= iso]
-    due.sort(key=lambda g: (not states[g["id"]]["failed"], states[g["id"]]["due"]))
-    fresh = [g for g in groups if not states[g["id"]]["stage"] and not states[g["id"]]["tried_today"]]
-    chosen = (due or fresh)
-    if not chosen:
-        return []
-    g = chosen[0]
-    part = "retest" if states[g["id"]]["stage"] else "new"
-    return [{**q, "part": part, "stage": states[g["id"]]["stage"]} for q in g["questions"]]
+    return states
+
+
+def quick_progress(groups, rows, today):
+    states = quick_states(groups, rows, today)
+    return {"learned": sum(1 for s in states.values() if s["learned"]),
+            "started": sum(1 for s in states.values() if s["stage"]), "total": len(groups)}
+
+
+def answer_overview(questions, sched, today):
+    """Part 2 per kind of question (docs/UNITS.md, section 46): learned, practised,
+    due for a retest, and how many there are."""
+    iso = _day(today).isoformat()
+    out = {}
+    for q in questions:
+        k = out.setdefault(q["kind"], {"learned": 0, "started": 0, "due": 0, "total": 0})
+        k["total"] += 1
+        s = sched.get(q["id"]) or {}
+        if s.get("stage"):
+            k["started"] += 1
+            if s["learned"]:
+                k["learned"] += 1
+            elif s["due"] and s["due"] <= iso:
+                k["due"] += 1
+    return out
+
+
+def recent_retests(rows, n=5):
+    """The last retests, newest first (section 33): a first answer on a later day that
+    was checked against the marks from before, and how many of them came out right."""
+    out = []
+    for r in reversed(rows):
+        if r["try_no"] != 1:
+            continue
+        v = _verdict(r)
+        fixed = (v or {}).get("fixed") or []
+        if fixed:
+            out.append({"ref": r["ref"], "day": r["day"], "fixed": sum(1 for f in fixed if f), "of": len(fixed),
+                        "content_ok": bool(v.get("content_ok"))})
+        if len(out) >= n:
+            break
+    return out

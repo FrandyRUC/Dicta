@@ -148,12 +148,16 @@ def post_talk(c, **fields):
     return c.post("/api/answer-attempts", data=data, content_type="multipart/form-data")
 
 
-def test_next_has_the_cards_and_the_slide_is_served(client):
+def test_cards_are_part2_questions_and_the_slide_is_served(client):
+    """Slide cards are offered as Part 2 questions (docs/UNITS.md, section 45)."""
     _, c = client
     n = c.get("/api/next").get_json()
-    assert [t["id"] for t in n["talk"]] == ["05a", "04"]
-    assert n["talk"][0]["points"][0] == "First point." and "image" not in n["talk"][0]
-    assert n["talk_progress"] == {"passed": 0, "tried": 0, "total": 2}
+    cards = [q for q in n["answer"] if q["kind"] == "card"]
+    assert cards and cards[0]["id"].startswith("card-") and cards[0]["card"] in ("05a", "04")
+    assert cards[0]["points"][0] == "First point." and "image" not in cards[0]
+    assert cards[0]["slide_url"].endswith(f"/api/cards/{cards[0]['card']}/slide")
+    assert cards[0]["hint"] == cards[0]["points"]
+    assert "talk" not in n and "queue" not in n
     assert c.get("/api/cards/05a/slide").data == b"\x89PNG fake"
     assert c.get("/api/cards/nope/slide").status_code == 404
 
@@ -164,8 +168,6 @@ def test_talk_without_a_judge_is_practice(client):
     assert r["passed"] is None and r["error"]
     row = app_module.store.answer_rows("talk")[0]
     assert row["passed"] is None and row["filename"].endswith(".webm") and row["words"] == 7
-    # an unjudged try is not a fail: the card is not due for review, it is simply not done today
-    assert [t["id"] for t in c.get("/api/next").get_json()["talk"]] == ["04"]
 
 
 def test_talk_judged_pass_and_fail(client, monkeypatch):
@@ -179,7 +181,6 @@ def test_talk_judged_pass_and_fail(client, monkeypatch):
     assert post_talk(c, ref="04", transcript="said", speech_s="12").get_json()["passed"] is False
     rows = app_module.store.answer_rows("talk")
     assert json.loads(rows[0]["points"]) == [1, 1, 0] and rows[1]["passed"] == 0
-    assert c.get("/api/next").get_json()["talk_progress"]["passed"] == 1
 
 
 def test_talk_validation(client):

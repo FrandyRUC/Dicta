@@ -24,11 +24,12 @@ Part 1 and Part 2. `docs/VISION.md` is the one-page why. Older documents are in
 | Part 2 shows the whole transcript with every change marked, the corrected text (🔊), and an overall note | PR #50, UNITS section 37 |
 | Part 1 design and question bank (32 questions, 8 topics) | PR #49, UNITS part 5 (sections 38–41), `builtin/quick.md` |
 | Part 1 code | PR #51 |
-| Simplification design: one daily line (Part 1 group + one Part 2 question), cards folded into Part 2, sentence practice moved to a library page, old docs archived | this PR, UNITS part 6 (sections 42–50) — **code not written yet** |
+| Simplification design: one daily line (Part 1 group + one Part 2 question), cards folded into Part 2, sentence practice moved to a library page, old docs archived | PR #52, UNITS part 6 (sections 42–50) |
+| Simplification code: home, daily flow and summary, repair step (`static/repair.js`), cards as Part 2 questions, progress page, sentence library page, README rewritten | this PR, UNITS section 51 |
 
 ## Next, in this order (agreed with the user)
 
-1. **Simplification code** — UNITS part 6, sections 43–49. Only removes and reorganises; no new features, no data dropped. Rewrite the README features section in the same PR. The user then practises with it for about a week before the next step.
+1. **Use the simplified app for about a week** (done in code, UNITS section 51). Then ask the user how the daily line, the repair step and the card questions feel, and fix what he reports before starting step 2. Not yet checked with real Azure and OpenAI calls: the repair step's scoring and judging.
 2. **Weekly test session** — UNITS sections 29 and 35: once a week on one topic, Part 1 + Part 2 + Part 3, 10–15 minutes; report = main problem + what to practise next + the five scores. The baseline (three fixed questions, section 47) stays and is re-recorded about every 4 weeks.
    - **Five scores** like ELSA — pronunciation, fluency, intonation, grammar, vocabulary, each 0–100, shown separately (no total) — appear only in the weekly test report, not in daily feedback, which stays at two marks.
    - Pronunciation, fluency, intonation: Azure pronunciation assessment, unscripted (no reference text), accuracy / fluency / prosody scores, HundredMark; prosody is en-US only; use continuous mode for audio over 30 s. The browser already loads the Azure Speech SDK for level 1 (`static/app.js`, "scoring: Azure pronunciation assessment").
@@ -39,7 +40,7 @@ Part 1 and Part 2. `docs/VISION.md` is the one-page why. Older documents are in
 
 Rule for anything after that: add only what a week of real use shows is missing, and remove something whenever a feature is added.
 
-Also open: system design questions for Part 2 (`questions.md` in the private content folder, format in UNITS section 37) — none written yet, so Part 2 offers behavioural questions and, after step 1, cards. Not yet checked with real OpenAI calls: how long the Part 2 judge takes and how good its marks are.
+Also open: system design questions for Part 2 (`questions.md` in the private content folder, format in UNITS section 37) — none written yet, so Part 2 offers behavioural questions and cards. Not yet checked with real OpenAI calls: how long the Part 2 judge takes and how good its marks are.
 
 ## How each score is trained (for the report)
 
