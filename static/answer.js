@@ -471,6 +471,7 @@ function showAnswerQuestion() {
   const q = ans.list[ans.i];
   ans.gen++;
   Object.assign(ans, { q, tryNo: 1, hint: 0, listens: 0, textShown: 0, first: null, phase: "listen" });
+  $("btn-ans-skip").innerHTML = "换一道 <kbd>S</kbd>";
   const part = q.part === "retest" ? " · 复测（这道题以前答过，什么都不看再答一次）" : "";
   $("ans-where").textContent = `第 4 关 · 完整回答 · ${ANS_KIND[q.kind] || ""} ${q.id}${part}`;
   showAnswerText(false);
@@ -926,7 +927,7 @@ function showQuickQuestion() {
   ansButtons({});
   $("btn-ans-replay").hidden = quick.redo;
   $("btn-ans-skip").hidden = quick.redo || quick.answers.length > 0 || quick.options.length < 2;
-  $("btn-ans-skip").textContent = "换一组 <kbd>S</kbd>";
+  $("btn-ans-skip").innerHTML = "换一组 <kbd>S</kbd>";
   quick.listens++;
   speak(q.text, "sentence").then(() => {
     if (quick.active && quick.phase === "listen" && gen === quick.gen) quickStartRecording();
@@ -1032,7 +1033,7 @@ function quickFeedback() {
   const needs = quick.answers.filter((a) => a.missed || (a.res.judge &&
     (!a.res.judge.content_ok || focusIds.has(a.q.id) || (a.res.judge.fixed || []).some((fixed) => !fixed))));
   if (!quick.redo && needs.length) {
-    quick.redoQueue = needs.map((a) => a.q); quick.index = 0; quick.redo = true; quick.phase = "redo-ready";
+    quick.redoQueue = needs.map((a) => a.q); quick.index = 0; quick.redo = true; quick.shown = true; quick.phase = "redo-ready";
     ansButtons({ main: "重答有问题的题 <kbd>⏎</kbd>" }); ansStatus(`重答 ${needs.length} 题，可先看题目文字`, "again");
   } else {
     ansButtons({ main: "回去 <kbd>⏎</kbd>" }); ansStatus("这一组完成，按回车继续", "pass");

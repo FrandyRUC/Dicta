@@ -203,12 +203,15 @@ def test_quick_attempt_records_reaction_time_and_feedback(client, monkeypatch):
     app_module, c = client
     monkeypatch.setattr(app_module.judge.config, "OPENAI_API_KEY", "k")
     monkeypatch.setattr(app_module.judge, "judge_quick", lambda q, said, marks=(): {
-        "content_ok": True, "content_note": "答到了", "overall": "表达清楚", "corrected": said,
-        "points": [], "fixed": [1] * len(marks), "suggestions": [],
+        "content_ok": True, "content_note": "答到了", "overall": "表达清楚", "corrected": "The model ranks candidates.",
+        "points": [], "fixed": [1] * len(marks),
+        "suggestions": [{"said": "rank the item", "better": "ranks the item", "why": "主谓一致"}],
     })
     r = post(c, kind="quick", ref="qq-01", reaction_s="1.35", answer_s="15", speech_s="12",
              transcript="The ranking model orders the candidates by relevance.").get_json()
     assert r["judge"]["content_ok"] is True
+    assert app_module.can_speak("ranks the item")
+    assert app_module.can_speak("The model ranks candidates.")
     rows = app_module.store.answer_rows("quick")
     assert rows[0]["reaction_s"] == 1.35 and rows[0]["ref"] == "qq-01"
 

@@ -784,6 +784,10 @@ def api_answer_attempt():
                 verdict = judge.judge_quick(item, transcript, marks)
                 content_ok = verdict["content_ok"]
                 passed = try_no == 1 and bool(content_ok) and not verdict.get("suggestions") and not marks
+                for m in verdict["suggestions"]:     # the better versions and full correction can be read aloud
+                    _spoken_corrections.add(m["better"])
+                if verdict.get("corrected"):
+                    _spoken_corrections.add(verdict["corrected"])
             elif try_no == 2:
                 verdict = judge.judge_redo(item, transcript, marks) if marks else {"fixed": [], "note": ""}
                 passed = False                       # a second answer is practice
