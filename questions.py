@@ -27,6 +27,32 @@ import re
 from pathlib import Path
 
 POINTS = 3
+TOPICS = (
+    "Behavioural",
+    "Recommendation Systems",
+    "ML System Design",
+    "ML/AI Fundamentals",
+    "Project Deep Dive",
+)
+PRACTICE_TYPES = ("Part 1 Quick Questions", "Part 2 Full Answer")
+
+
+def _quick_topic(title):
+    """Map legacy Part 1 group headings to the agreed five-topic taxonomy."""
+    value = title.casefold()
+    if any(x in value for x in ("recommend", "ranking", "serving")):
+        return "Recommendation Systems"
+    if any(x in value for x in ("evaluation", "training", "data", "machine learning")):
+        return "ML/AI Fundamentals"
+    if any(x in value for x in ("system design", "architecture")):
+        return "ML System Design"
+    if any(x in value for x in ("project", "deep dive")):
+        return "Project Deep Dive"
+    if any(x in value for x in ("behaviour", "behavior")):
+        return "Behavioural"
+    return "ML/AI Fundamentals"
+
+
 BEHAVIOURAL_HINT = "Situation → what I did → result"
 CARD_PROMPT = "Walk me through this part of your design."
 CARD_PREFIX = "card-"
@@ -34,7 +60,8 @@ CARD_PREFIX = "card-"
 
 def card_question(card):
     """A slide card as a Part 2 question."""
-    return {"id": CARD_PREFIX + card["id"], "kind": "card", "text": CARD_PROMPT, "points": list(card["points"]),
+    return {"id": CARD_PREFIX + card["id"], "kind": "card", "practice_type": PRACTICE_TYPES[1],
+            "topic": "Recommendation Systems", "text": CARD_PROMPT, "points": list(card["points"]),
             "card": card["id"], "title": card["title"], "focus": card.get("focus", "")}
 
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$")
@@ -55,7 +82,7 @@ def parse_behavioural(text):
             problems.append(f"{qid}: 编号重复")
             continue
         seen.add(qid)
-        out.append({"id": qid, "kind": "behavioural", "text": q, "points": []})
+        out.append({"id": qid, "kind": "behavioural", "practice_type": PRACTICE_TYPES[1], "topic": "Behavioural", "text": q, "points": []})
     return out, problems
 
 
@@ -64,7 +91,7 @@ def parse_design(text):
     for line in text.splitlines():
         m = _HEADING.match(line)
         if m:
-            q = {"id": m.group(1), "kind": "design", "text": "", "points": []}
+            q = {"id": m.group(1), "kind": "design", "practice_type": PRACTICE_TYPES[1], "topic": "ML System Design", "text": "", "points": []}
             qs.append(q)
             field = None
             continue
@@ -75,6 +102,9 @@ def parse_design(text):
             field = f.group(1)
             if field == "问题":
                 q["text"] = f.group(2)
+            elif field == "主题":
+                if f.group(2) in TOPICS:
+                    q["topic"] = f.group(2)
             continue
         p = _POINT.match(line)
         if p and field == "要点":
@@ -149,7 +179,7 @@ def parse_quick(text):
     for line in text.splitlines():
         heading = re.match(r"^##\s+(.+?)\s*$", line)
         if heading:
-            current = {"id": heading.group(1), "title": heading.group(1), "questions": []}
+            current = {"id": heading.group(1), "title": heading.group(1), "topic": _quick_topic(heading.group(1)), "questions": []}
             groups.append(current)
             continue
         m = re.match(r"^\s*[-*]\s+(qq-\d+)\s+(.+?)\s*$", line)
@@ -158,8 +188,9 @@ def parse_quick(text):
             if qid in seen:
                 continue
             seen.add(qid)
-            current["questions"].append({"id": qid, "kind": "quick", "text": question,
-                                         "points": [], "group": current["id"], "group_title": current["title"]})
+            current["questions"].append({"id": qid, "kind": "quick", "practice_type": PRACTICE_TYPES[0],
+                                         "topic": current["topic"], "text": question, "points": [],
+                                         "group": current["id"], "group_title": current["title"]})
     return [g for g in groups if len(g["questions"]) == 4]
 
 
