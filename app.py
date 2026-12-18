@@ -301,6 +301,7 @@ def api_practice_bank():
                 "id": group["id"], "title": group["title"], "topic": group["topic"],
                 "practice_type": questions_mod.PRACTICE_TYPES[0],
                 "state": quick_states.get(group["id"], {}),
+                "part": "retest" if quick_states.get(group["id"], {}).get("due") and quick_states[group["id"]]["due"] <= today.isoformat() else "new",
                 "questions": group["questions"],
             })
 
@@ -312,13 +313,7 @@ def api_practice_bank():
         for q in qs:
             if topic and q.get("topic") != topic:
                 continue
-            questions.append({
-                **q,
-                "practice_type": questions_mod.PRACTICE_TYPES[1],
-                "stage": (sched.get(q["id"]) or {}).get("stage", 0),
-                "due": (sched.get(q["id"]) or {}).get("due"),
-                "learned": (sched.get(q["id"]) or {}).get("learned", False),
-            })
+            questions.append(_answer_offer(q, "retest" if (sched.get(q["id"]) or {}).get("due") and sched[q["id"]]["due"] <= today.isoformat() else "new", sched))
 
     return jsonify(
         topics=list(questions_mod.TOPICS),
