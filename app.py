@@ -277,6 +277,58 @@ def _answer_offer(q, part, sched):
     return out
 
 
+@app.route("/api/practice-bank")
+@login_required
+def api_practice_bank():
+    """Browse the personal question bank by the agreed Topic × Practice Type dimensions."""
+    topic = (request.args.get("topic") or "").strip()
+    practice_type = (request.args.get("practice_type") or "").strip()
+    if topic and topic not in questions_mod.TOPICS:
+        return jsonify(error="unknown topic"), 400
+    if practice_type and practice_type not in questions_mod.PRACTICE_TYPES:
+        return jsonify(error="unknown practice type"), 400
+
+    quick_groups = quick_bank.groups()
+    quick_rows = store.answer_rows("quick")
+    today = store.today()
+    quick_states = __import__("db").quick_states(quick_groups, quick_rows, today)
+    groups = []
+    if not practice_type or practice_type == questions_mod.PRACTICE_TYPES[0]:
+        for group in quick_groups:
+            if topic and group["topic"] != topic:
+                continue
+            groups.append({
+                "id": group["id"], "title": group["title"], "topic": group["topic"],
+                "practice_type": questions_mod.PRACTICE_TYPES[0],
+                "state": quick_states.get(group["id"], {}),
+                "questions": group["questions"],
+            })
+
+    questions = []
+    if not practice_type or practice_type == questions_mod.PRACTICE_TYPES[1]:
+        qs = bank.questions()
+        rows = store.answer_rows("answer")
+        sched = answer_schedule(rows, today)
+        for q in qs:
+            if topic and q.get("topic") != topic:
+                continue
+            questions.append({
+                **q,
+                "practice_type": questions_mod.PRACTICE_TYPES[1],
+                "stage": (sched.get(q["id"]) or {}).get("stage", 0),
+                "due": (sched.get(q["id"]) or {}).get("due"),
+                "learned": (sched.get(q["id"]) or {}).get("learned", False),
+            })
+
+    return jsonify(
+        topics=list(questions_mod.TOPICS),
+        practice_types=list(questions_mod.PRACTICE_TYPES),
+        selected={"topic": topic or None, "practice_type": practice_type or None},
+        quick_groups=groups,
+        full_questions=questions,
+    )
+
+
 @app.route("/api/answer-progress")
 @login_required
 def api_answer_progress():
