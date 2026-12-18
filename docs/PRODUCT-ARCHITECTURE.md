@@ -27,7 +27,7 @@ The first release should focus on interview English for ML Engineer, AI Engineer
 
 - **Web first:** the current product is a desktop-friendly web application. The first-stage design and implementation should optimize for the web; a dedicated mobile app is a later consideration, not a current requirement.
 - **Responsive where practical:** the web experience should remain usable on a phone browser, but do not let native-app requirements drive current architecture.
-- **Navigation:** use four product areas: Courses, Practice, Mock Interview, and Progress. Courses may retain a visible entry and lightweight page shell, but course content and curriculum functionality are deferred. The first implementation priority is to make the Practice question-to-feedback-to-improvement loop reliable, then build Mini Mock on top of it.
+- **Navigation:** use four product areas: Courses, Practice, Mock Interview, and Progress. Courses may retain a visible entry and lightweight page shell, but course content and curriculum functionality are deferred. The first implementation priority is to make one genuinely effective Practice loop reliable: understand the spoken question, answer aloud, receive focused feedback, repair the expression, retry, and later demonstrate retained improvement in a retest. Build Mini Mock on top of that proven loop.
 - **Home page:** provide a clear starting point into Practice and Mini Mock, with concise learning status and recent activity where supported by real data. Do not make a new adaptive 20–30-minute daily session the centre of the product before the core practice and mock flows are proven.
 
 ## 4. Product areas and navigation
@@ -48,7 +48,12 @@ Practice is the question-bank experience. The learner can work on a particular q
 - **Part 1 — Quick Questions:** short, natural-speed questions; concise spoken responses; response latency and listening comprehension matter.
 - **Part 2 — Full Answer:** one interview question answered in a structured, sustained response.
 - The answer loop is: listen to the question → respond → receive focused feedback → repair the most important issue(s) → answer again → schedule/revisit for retest.
-- Practice may expose question-bank filters or curated sets by topic and question type. Keep selection simple; the app should still help the learner choose what to practise.
+- Organize the personalized question bank on two independent dimensions:
+
+  - **Topic:** Behavioural, Recommendation Systems, ML System Design, ML/AI Fundamentals, Project Deep Dive.
+  - **Practice Type:** Part 1 Quick Questions, Part 2 Full Answer.
+
+  A topic can contain both practice types where appropriate. Do not make Part 1 and Part 2 the only top-level categories. Keep selection simple; the app should still help the learner choose what to practise.
 - Practice is allowed to pause, replay, reveal a hint where the exercise design permits it, repair, and retry. These are learning aids, not test conditions.
 
 ### Mock Interview: assessment in context
@@ -148,7 +153,19 @@ These are future curriculum domains, not current implementation requirements.
 - Engagement mechanics that exploit anxiety, guilt, or fear of losing a streak
 - Showing every detected language error at once or treating every minor imperfection as equally important
 
-## 11. Suggested sequence
+## 11. Definition of a successful first learning loop
+
+The first meaningful product milestone is not a feature-rich interface. It is a learner completing a real cycle:
+
+1. Hear and understand an interview question at natural speed.
+2. Give a spoken answer.
+3. Receive focused, accurate feedback on the most important improvement.
+4. Repair the expression and answer again.
+5. Return for a later retest and demonstrate that the improvement was retained.
+
+Implementation should prioritize the reliability and learning value of this cycle over adding navigation, dashboards, scores, or breadth. A retest that cannot be compared meaningfully with the original attempt does not yet prove improvement.
+
+## 12. Suggested sequence
 
 1. **Practice end-to-end:** refine the question-bank experience and make the answer → focused feedback → repair → retry → retest loop reliable for Part 1 and Part 2.
 2. **Mini Mock:** connect Part 1 + Part 2 + answer-grounded Part 3 follow-ups into one continuous 10–15-minute interview simulation, followed by a consolidated report.
@@ -156,10 +173,10 @@ These are future curriculum domains, not current implementation requirements.
 4. **Courses:** keep the navigation/page shell, then build the curriculum when the practice and mock workflows demonstrate what course structure is actually needed.
 5. Expand to workplace communication only when the interview stage is delivering clear value.
 
-## 12. Decisions still to make before implementation
+## 13. Decisions still to make before implementation
 
 - Exact visual treatment of the four navigation areas and the lightweight Courses placeholder.
-- The question-bank browsing and selection experience for Practice.
+- The question-bank browsing and selection experience for Practice, using the agreed Topic × Practice Type dimensions.
 - The precise Mini Mock question counts, timing, follow-up depth, and consolidated report format.
 - Which existing home-page status metrics are reliable enough to show.
 - The scoring rubric for each 0–100 dimension, how to keep scores comparable over time, and whether to include a secondary overall score.
