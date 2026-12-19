@@ -37,6 +37,7 @@ Part 1 and Part 2. `docs/VISION.md` is the one-page why. Older documents are in
 | Part 1 answers scored on CEFR too (a group averaged counts once); group score in Part 1 feedback; score trend chart on My Progress | UNITS section 61 |
 | Transcription by Azure, judging and translation by Claude, chosen in `.env` (STT_PROVIDER, JUDGE_PROVIDER, ANTHROPIC_API_KEY) | UNITS section 60 |
 | Today page and left sidebar per `docs/design/today-reference.png`; CEFR level estimate (four judge scores, composite, target C1); bank-learned %, retest improvement, topic cards; Learning Path shell; level card on My Progress | UNITS section 59 |
+| Listen & Repeat MVP: sentence-level listen → repeat → word-level comparison with uncertain marks → reveal → retry, sessions of up to 8 sentences from the sentence library, Levels 1–3, separate Azure pronunciation feedback (implemented on request ahead of the Practice priority) | `docs/LISTEN-AND-REPEAT.md` section 13; `listening.py`, `static/listen.js` |
 | Part 2 voice loop per DESIGN-HANDOFF phase 1: one-priority feedback layout, English spoken cue (also after the retry), own-recording replay, retry hides the previous feedback and replays the question, upload retry, plain microphone errors, step bar, design tokens | UNITS section 58 |
 
 ## Next, in this order (updated 2026-12-18; agreed with the user)
@@ -66,7 +67,7 @@ The product architecture is in `docs/PRODUCT-ARCHITECTURE.md`; detailed exercise
 
 5. **Later expansion.**
    - Workplace communication scenarios can follow only after interview practice is delivering clear value.
-   - **Listen & Repeat design approved:** see [`docs/LISTEN-AND-REPEAT.md`](LISTEN-AND-REPEAT.md). It is a separate sentence-level audio-first exercise, not a replacement for interview practice or shadowing. Keep implementation behind the current end-to-end Practice priority until that core loop is validated.
+   - **Listen & Repeat:** MVP built 2026-12-18 at the user's request; see [`docs/LISTEN-AND-REPEAT.md`](LISTEN-AND-REPEAT.md) section 13. It is a separate sentence-level audio-first exercise, not a replacement for interview practice or shadowing. Next: validate it with real Azure calls and real use before extending it (longer levels, segment replay, a one-play diagnostic).
 
 ## Current implementation checks
 

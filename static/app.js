@@ -3070,15 +3070,18 @@ function switchView(name) {
   for (const t of document.querySelectorAll(".tab"))
     t.classList.toggle("active", t.dataset.view === name || (name === "assess" && t.dataset.view === "progress") ||
       (fromLibrary && t.dataset.view === "library") ||
-      (!fromLibrary && !["progress", "check", "assess", "library", "practice-bank", "path"].includes(name) && t.dataset.view === "home"));
+      (!fromLibrary && !["progress", "check", "assess", "library", "practice-bank", "path", "listen"].includes(name) && t.dataset.view === "home"));
   const crumb = { home: "Today", path: "Learning Path", "practice-bank": "Practice", progress: "My Progress", assess: "My Progress",
-    library: "Sentence library", check: "Self-check", answer: "Practice session", talk: "Practice session", practice: "Sentence practice", summary: "Summary" };
+    library: "Sentence library", check: "Self-check", answer: "Practice session", talk: "Practice session", practice: "Sentence practice", summary: "Summary",
+    listen: "Listen & Repeat" };
   $("crumb-here").textContent = crumb[name] || "";
-  document.body.classList.toggle("in-session", ["answer", "talk", "practice"].includes(name));
-  for (const v of ["home", "path", "practice-bank", "practice", "summary", "progress", "library", "check", "assess", "talk", "answer"]) $("view-" + v).hidden = v !== name;
+  document.body.classList.toggle("in-session", ["answer", "talk", "practice", "listen"].includes(name));
+  for (const v of ["home", "path", "practice-bank", "practice", "summary", "progress", "library", "check", "assess", "talk", "answer", "listen"]) $("view-" + v).hidden = v !== name;
   if (name !== "assess" && typeof cancelAssessAnswer === "function") cancelAssessAnswer();
   if (name !== "talk" && typeof cancelTalk === "function") cancelTalk();
   if (name !== "answer" && typeof cancelAnswer === "function") cancelAnswer();
+  if (name !== "listen" && typeof cancelListen === "function") cancelListen();
+  if (name === "listen" && typeof openListen === "function") openListen();
   if (name !== "practice") { cancelAuto(); stopSpeech(); }
   if (name === "progress") renderProgress().catch((e) => toast(e.message));
   if (name === "practice-bank" && typeof loadPracticeBank === "function") loadPracticeBank().catch((e) => toast(e.message));

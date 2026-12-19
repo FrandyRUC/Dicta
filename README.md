@@ -46,6 +46,7 @@ speaking; Esc leaves. The summary offers one more of the same, or the other kind
   shadowing rounds of 10 sentences (model reading, record, pronunciation score with
   the sounds to fix), recall (say a sentence from its Chinese), interaction
   expressions, problem words, the sentence map and its charts.
+- **Listen & Repeat** (Tools): hear one sentence from the sentence library without seeing it, as often as you like, say it back, then see the sentence, its Chinese, what was recognised and a word-by-word comparison; retry if you want (kept apart from the first try). Uses the configured speech-to-text and, with Azure, a separate pronunciation score. See docs/LISTEN-AND-REPEAT.md.
 - **⋯ → 自检**: tests each step from the model voice to scoring when something seems off.
 
 Keyboard in an answer: Enter start / finish / next, Space hear the question again,

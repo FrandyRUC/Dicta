@@ -21,7 +21,7 @@ from db import (ACHIEVEMENTS, STAGES, stuck_items, trend, Store, achievement_inf
 import assess
 from parser import parse_file, tokens
 from pronounce import PhoneCompare, Pronouncer
-from stt import STTError, Transcriber
+from stt import AZURE_PA_MAX_BYTES, STTError, Transcriber, azure_pronunciation
 from translate import TranslationError, Translator
 from tts import Speaker, TTSError
 from judge import Judge, JudgeError, spoken_cue
@@ -29,7 +29,10 @@ import units as units_mod
 import cards as cards_mod
 import questions as questions_mod
 import level as level_mod
+import listening as listening_mod
 import json
+import uuid
+from concurrent.futures import ThreadPoolExecutor
 
 app = Flask(__name__)
 app.config.from_object(Config)
@@ -864,6 +867,256 @@ def api_tts_forget():
     return jsonify(removed=removed)
 
 
+# ---------- Listen & Repeat (docs/LISTEN-AND-REPEAT.md) ----------
+# The sentence's text never goes to the page before the first submission: the page gets
+# ids, plays the audio from /api/listening/audio/<id>, and sees the text in the reply to
+# its first recording. Only when no natural voice is set up does the page get the text,
+# to read it with the browser's voice.
+
+# replaced in tests; the Azure pronunciation call (see stt.azure_pronunciation)
+listening_pa = azure_pronunciation
+_listen_pool = ThreadPoolExecutor(max_workers=4)
+
+
+def _listening_pool():
+    _, items = load_content()
+    return listening_mod.sentences(items)
+
+
+def _listening_sentence(item_id):
+    return next((s for s in _listening_pool() if s["id"] == item_id), None)
+
+
+def _listening_view(row):
+    """One saved attempt, as the page shows it."""
+    return {k: row[k] for k in ("id", "item_id", "attempt_no", "created_at", "plays", "replays", "word_accuracy",
+                                "coverage", "pron", "transcript")}
+
+
+def _listening_session_summary(sid):
+    rows = store.listening_attempts(session=sid)
+    return listening_mod.summary(rows), rows
+
+
+@app.route("/api/listening")
+@login_required
+def api_listening():
+    """What there is to practise (by level and topic), what is set up, recent sessions,
+    and progress from first submissions only."""
+    pool = _listening_pool()
+    levels = {lv: sum(1 for s in pool if s["level"] == lv) for lv in listening_mod.LEVELS}
+    topics = {}
+    for s in pool:
+        topics[s["topic"]] = topics.get(s["topic"], 0) + 1
+    history = store.listening_history()
+    firsts = [r for r in store.listening_attempts() if r["attempt_no"] == 1]
+    by_level = {}
+    for r in firsts:
+        if r["word_accuracy"] is not None:
+            by_level.setdefault(r["level"], []).append(r["word_accuracy"])
+    recent = []
+    for sess in store.listening_sessions(limit=8):
+        summ, _ = _listening_session_summary(sess["id"])
+        recent.append({"id": sess["id"], "day": sess["day"], "level": sess["level"], "topic": sess["topic"],
+                       "sentences": summ["sentences"], "first_accuracy": summ["first_accuracy"],
+                       "replays_avg": summ["replays_avg"]})
+    return jsonify(
+        levels=[{"level": lv, "name": listening_mod.LEVEL_NAMES[lv], "seconds": list(listening_mod.LEVELS[lv]),
+                 "sentences": n, "practised": sum(1 for s in pool if s["level"] == lv and s["id"] in history),
+                 "first_accuracy": round(sum(by_level[lv]) / len(by_level[lv])) if by_level.get(lv) else None}
+                for lv, n in levels.items()],
+        topics=[{"topic": t, "sentences": n} for t, n in topics.items()],
+        session_size=listening_mod.SESSION_SIZE,
+        ready={"voice": speaker.provider or "browser", "stt": transcriber.provider,
+               "pronunciation": azure_enabled()},
+        recent=recent,
+    )
+
+
+@app.route("/api/listening/sessions", methods=["POST"])
+@login_required
+def api_listening_start():
+    body = request.get_json(silent=True) or {}
+    level = body.get("level")
+    topic = (body.get("topic") or "").strip() or None
+    if level not in (None, "", *listening_mod.LEVELS):
+        return jsonify(error="unknown level"), 400
+    level = level or None
+    pool = _listening_pool()
+    if topic and topic not in {s["topic"] for s in pool}:
+        return jsonify(error="unknown topic"), 400
+    chosen = listening_mod.pick_session(pool, store.listening_history(), level=level, topic=topic)
+    if not chosen:
+        return jsonify(error="no sentences for this choice"), 404
+    sid = uuid.uuid4().hex[:16]
+    store.add_listening_session(sid, level, topic, [s["id"] for s in chosen])
+    browser_voice = not speaker.provider
+    return jsonify(session=sid, browser_voice=browser_voice, sentences=[
+        {"id": s["id"], "position": k + 1, "level": s["level"], "topic": s["topic"], "seconds": s["seconds"],
+         # the text only when the browser has to read it out itself
+         **({"text": s["text"]} if browser_voice else {})}
+        for k, s in enumerate(chosen)])
+
+
+@app.route("/api/listening/audio/<item_id>")
+@login_required
+def api_listening_audio(item_id):
+    """The sentence's model reading, by id, so the text stays off the page."""
+    s = _listening_sentence(item_id)
+    if s is None:
+        return jsonify(error="unknown sentence"), 404
+    if not speaker.provider:
+        return jsonify(error="no speech provider configured"), 404
+    try:
+        path = speaker.audio_file(s["text"])
+    except TTSError as exc:
+        app.logger.warning("listening TTS failed: %s", exc)
+        return jsonify(error=f"speech failed: {exc}"), 502
+    resp = send_file(path, mimetype="audio/mpeg", conditional=True, etag=True)
+    resp.headers["Cache-Control"] = "private, no-cache"
+    return resp
+
+
+def _listening_assess(blob, mime, reference):
+    """Azure's pronunciation assessment, when it is set up and the audio suits it
+    (a 16 kHz WAV of at most 30 s). (detail or None, error or None)."""
+    if not azure_enabled():
+        return None, None
+    if mime not in ("audio/wav", "audio/x-wav") or len(blob) > AZURE_PA_MAX_BYTES + 44:
+        return None, "录音格式或长度不适合发音评估"
+    try:
+        return listening_pa(blob, Config.AZURE_SPEECH_REGION, Config.AZURE_SPEECH_KEY,
+                            listening_mod.azure_reference(reference)), None
+    except STTError as exc:
+        app.logger.warning("listening pronunciation assessment failed: %s", exc)
+        return None, "发音评估没有成功"
+
+
+@app.route("/api/listening/attempts", methods=["POST"])
+@login_required
+def api_listening_attempt():
+    """One recording of a sentence: transcribe it (the recogniser is not told the sentence),
+    assess pronunciation, compare word by word, save, and reveal the sentence.
+    A failure of the system saves nothing and keeps the learner's recording on the page:
+    it is never counted as a listening error."""
+    form = request.form
+    sess = store.listening_session(form.get("session") or "")
+    if sess is None:
+        return jsonify(error="unknown session"), 400
+    item_id = form.get("item_id") or ""
+    if item_id not in sess["items"]:
+        return jsonify(error="sentence not in this session"), 400
+    s = _listening_sentence(item_id)
+    if s is None:
+        return jsonify(error="sentence no longer in the library"), 400
+    try:
+        def num(name, cast=float, high=4e9):          # unix seconds, or seconds and counts below
+            v = form.get(name)
+            if v in (None, ""):
+                return None
+            v = cast(v)
+            if not 0 <= v <= high:
+                raise ValueError(name)
+            return v
+        plays = num("plays", int, 500)
+        timing = {"first_play_at": num("first_play_at"), "last_play_at": num("last_play_at"),
+                  "to_record_s": num("to_record_s", high=86400), "record_s": num("record_s", high=600)}
+    except (TypeError, ValueError):
+        return jsonify(error="bad attempt"), 400
+    f = request.files.get("audio")
+    if f is None:
+        return jsonify(error="audio required"), 400
+    mime = (f.mimetype or "").split(";")[0].strip().lower()
+    ext = _AUDIO_TYPES.get(mime)
+    if not ext:
+        return jsonify(error="unsupported audio type"), 400
+    blob = f.read(_MAX_RECORDING + 1)
+    if not blob or len(blob) > _MAX_RECORDING:
+        return jsonify(error="recording empty or too large"), 400
+    if not transcriber.enabled:
+        return jsonify(error="没有配置语音识别（STT_PROVIDER / AZURE_SPEECH_KEY / OPENAI_API_KEY），没法评估", retry=False), 503
+
+    reference = s["text"]
+    started = time.monotonic()
+    pa_future = _listen_pool.submit(_listening_assess, blob, mime, reference)
+    try:
+        # only the sentence's technical terms reach the recogniser as hints (stt.prompt_for)
+        transcript = (transcriber.transcribe(blob, mime, f"listen.{ext}", reference) or "").strip()
+    except STTError as exc:
+        app.logger.warning("listening transcription failed: %s", exc)
+        pa_future.cancel()
+        return jsonify(error=f"转写失败：{exc}", retry=True), 502
+    detail, pa_error = pa_future.result()
+    if not transcript:
+        return jsonify(error="没有识别出文字", no_speech=True), 422
+
+    result = listening_mod.evaluate(reference, transcript, detail, comparer=phone_compare.compare)
+    m = result["metrics"]
+    attempts_before = store.listening_attempts(session=sess["id"], item_id=item_id)
+    attempt_no_guess = len(attempts_before) + 1
+    plays = plays or 0
+    day = store.today().isoformat()
+    folder = Config.RECORDINGS_DIR / "listening" / day
+    folder.mkdir(parents=True, exist_ok=True)
+    filename = f"{sess['id']}-{item_id}-{attempt_no_guess}-{time.strftime('%H%M%S')}.{ext}"
+    (folder / filename).write_bytes(blob)
+    pron = (result["pronunciation"] or {}).get("pron")
+    attempt_id, attempt_no = store.add_listening_attempt(
+        session=sess["id"], item_id=item_id, level=s["level"], topic=s["topic"], reference=reference,
+        plays=plays, replays=max(0, plays - 1) if attempt_no_guess == 1 else plays, **timing,
+        transcript=transcript, stt=transcriber.provider, word_accuracy=m["word_accuracy"], coverage=m["coverage"],
+        correct=m["correct"], substitutions=m["substitutions"], omissions=m["omissions"],
+        insertions=m["insertions"], uncertain=m["uncertain"], pron=pron,
+        result=json.dumps(result, ensure_ascii=False), pa=json.dumps(detail) if detail else None,
+        filename=f"{day}/{filename}", mime=mime)
+    first = next((r for r in attempts_before if r["attempt_no"] == 1), None)
+    app.logger.info("listening attempt %s #%d: accuracy %s, %d uncertain, %.1f s", item_id, attempt_no,
+                    m["word_accuracy"], m["uncertain"], time.monotonic() - started)
+    return jsonify(
+        ok=True, attempt={"id": attempt_id, "attempt_no": attempt_no, "coached": attempt_no > 1},
+        reference=reference, zh=store.translation(reference), translation=translator.enabled,
+        transcript=transcript, result=result, pronunciation_error=pa_error,
+        pronunciation_ready=azure_enabled(),
+        first=_listening_view(first) if first else None,
+        ms=round((time.monotonic() - started) * 1000))
+
+
+@app.route("/api/listening/attempts/<int:attempt_id>/audio")
+@login_required
+def api_listening_attempt_audio(attempt_id):
+    row = store.listening_attempt(attempt_id)
+    if not row or not row["filename"]:
+        return jsonify(error="no recording"), 404
+    path = Config.RECORDINGS_DIR / "listening" / row["filename"]
+    if not path.is_file():
+        return jsonify(error="no recording"), 404
+    resp = send_file(path, mimetype=row["mime"], conditional=True, etag=True)
+    resp.headers["Cache-Control"] = "private, no-cache"
+    return resp
+
+
+@app.route("/api/listening/sessions/<sid>/summary")
+@login_required
+def api_listening_summary(sid):
+    sess = store.listening_session(sid)
+    if sess is None:
+        return jsonify(error="unknown session"), 404
+    summ, rows = _listening_session_summary(sid)
+    by_item = {}
+    for r in rows:
+        by_item.setdefault(r["item_id"], []).append(_listening_view(r))
+    pool = {s["id"]: s for s in _listening_pool()}
+    sentences = []
+    for item_id in sess["items"]:
+        tries = by_item.get(item_id)
+        if not tries:
+            continue                       # not reached: its text stays hidden
+        s = pool.get(item_id)
+        sentences.append({"id": item_id, "text": (s or {}).get("text") or next(
+            (r["reference"] for r in rows if r["item_id"] == item_id), ""), "attempts": tries})
+    return jsonify(session=sid, summary=summ, sentences=sentences, offered=len(sess["items"]))
+
+
 # ---------- monthly assessment ----------
 
 _MAX_ANSWER = 16 * 1024 * 1024          # a three-minute answer, with room to spare
@@ -1241,7 +1494,8 @@ def api_selfcheck_cache():
     return jsonify(words=words)
 
 
-_CLIENT_EVENTS = {"bad_clip", "tts_fallback", "speech_failed", "selfcheck", "score_timing", "answer_upload"}
+_CLIENT_EVENTS = {"bad_clip", "tts_fallback", "speech_failed", "selfcheck", "score_timing", "answer_upload",
+                  "listen_timing", "listen_upload", "listen_audio"}
 
 
 @app.route("/api/client-log", methods=["POST"])
@@ -1254,7 +1508,7 @@ def api_client_log():
         return jsonify(error="unknown event"), 400
     agent = request.user_agent.string or ""
     browser = next((b for b in ("Edg", "Chrome", "Firefox", "Safari") if b in agent), "?")
-    log = app.logger.info if event in ("selfcheck", "score_timing") else app.logger.warning
+    log = app.logger.info if event in ("selfcheck", "score_timing", "listen_timing") else app.logger.warning
     log("page %s (%s): %r %s", event, browser,
         str(data.get("text") or "")[:120], str(data.get("detail") or "")[:300])
     return jsonify(ok=True)

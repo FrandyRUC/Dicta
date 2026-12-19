@@ -1,6 +1,6 @@
 # Listen & Repeat — Product Design
 
-**Status:** Approved product design; implementation not started  
+**Status:** Approved product design; MVP implemented 2026-12-18 (see section 13)  
 **Version:** 1.0  
 **Scope:** A sentence-by-sentence, audio-first listening and spoken-reproduction exercise inside Dicta.
 
@@ -218,18 +218,18 @@ These are conceptual fields, not a mandate to add tables exactly as written. Fol
 
 The first implementation is acceptable when:
 
-- [ ] A learner can start a Listen & Repeat session.
-- [ ] Sentences play one at a time.
-- [ ] Reference text and translation remain hidden before first submission.
-- [ ] Replay is unlimited and replay count is recorded accurately.
-- [ ] The learner can record, stop, listen to their recording, and submit.
-- [ ] The response is transcribed and compared with the reference at word level.
-- [ ] Pronunciation feedback is reported separately from listening/reproduction accuracy.
-- [ ] Uncertain ASR/alignment results are not automatically marked as learner errors.
-- [ ] The original sentence, translation, transcript, and comparison appear after submission.
-- [ ] The learner can retry, and attempts remain separately stored.
-- [ ] First attempt and retry results are distinguishable.
-- [ ] Existing Dicta practice flows continue to work.
+- [x] A learner can start a Listen & Repeat session.
+- [x] Sentences play one at a time.
+- [x] Reference text and translation remain hidden before first submission.
+- [x] Replay is unlimited and replay count is recorded accurately.
+- [x] The learner can record, stop, listen to their recording, and submit.
+- [x] The response is transcribed and compared with the reference at word level.
+- [x] Pronunciation feedback is reported separately from listening/reproduction accuracy.
+- [x] Uncertain ASR/alignment results are not automatically marked as learner errors.
+- [x] The original sentence, translation, transcript, and comparison appear after submission.
+- [x] The learner can retry, and attempts remain separately stored.
+- [x] First attempt and retry results are distinguishable.
+- [x] Existing Dicta practice flows continue to work.
 
 ## 11. Out of scope for the MVP
 
@@ -248,3 +248,41 @@ The feature is useful if, over repeated practice, the learner:
 - needs fewer replays for similar material;
 - makes fewer recurring omissions and substitutions;
 - improves listening precision without confusing it with accent or pronunciation perfection.
+
+## 13. Implementation notes (MVP, 2026-12-18)
+
+What was built, and the decisions the design above left open.
+
+**Where it lives.** Sidebar → Tools → Listen & Repeat. Backend: `listening.py` (sentences, word alignment, merge with pronunciation evidence, focus, session summary), routes `/api/listening/*` in `app.py`, the Azure call `stt.azure_pronunciation`, tables `listening_sessions` and `listening_attempts` in `db.py`. Frontend: `static/listen.js`, the `view-listen` section of `templates/index.html`, styles at the end of `static/style.css`.
+
+**Content.** No new sentences were written. The pool is the sentence library's example sentences (`CONTENT_FILE` plus `builtin/interaction.md`), one entry per distinct sentence. Topic is the library section's title. Difficulty is the estimated audio length at about 2.6 words a second: Level 1 is under 5 s, Level 2 is 5–10 s, Level 3 is 10–20 s. Longer sentences are left out of the MVP. Topics named in section 5 that have no content yet (for example Everyday Canadian English) do not appear. A session holds up to 8 sentences, ordered as new ones first, then the weakest by last first-attempt accuracy, then the least recently practised.
+
+**Text stays hidden.** The session reply carries sentence ids only, and the audio comes from `/api/listening/audio/<id>`. The reply to the first recording is the first to carry the sentence. The one exception is when no natural voice (Azure/OpenAI) is configured: the session then includes the text so the browser's voice can read it. The page shows no sentence text in any case before submission. Note that the page's general item list (`/api/items`, loaded at start-up for the sentence library) still contains the library's sentences in memory, though nothing displays them.
+
+**Evaluation.**
+1. The browser converts the recording to a 16 kHz WAV and uploads it. The original format is sent instead when conversion fails or the recording is longer than 30 s.
+2. The server transcribes it with the configured recogniser (`Transcriber`). The recogniser is never given the sentence; at most its technical terms go in as spelling hints, as elsewhere in Dicta.
+3. In parallel, the server runs Azure pronunciation assessment (short-audio REST API, miscue on) against the sentence, with abbreviations spelled out.
+4. The transcript is aligned with the sentence word by word: a similarity-weighted edit distance on the same units as `static/match.js`. Contractions, plurals, hyphen splits, small numbers and filler sounds do not count as differences.
+5. The pronunciation assessment is given the sentence, so it only ever *doubts* a mismatch; it never creates one. A word is marked **uncertain** (and left out of the accuracy either way) when:
+   - Azure heard it clearly although the transcript missed it or has something else;
+   - Azure found it said but mispronounced where the transcript has another word;
+   - the heard word sounds almost the same (CMU dictionary check);
+   - it is a technical term with something heard in its place.
+6. Word accuracy = correct ÷ (words − uncertain). Coverage and the omission, substitution and insertion rates are stored alongside it. Pronunciation scores are shown separately and never mixed into accuracy.
+
+**Feedback.** At most two items: one listening point (a dropped chunk, a content word, or weak forms) and one pronunciation point (the clearest-scoring problem word, if Azure assessed it). Each item has a 🔊 to hear the word on its own. The reveal shows:
+- the sentence;
+- its Chinese (the existing translation endpoint);
+- what was recognised;
+- the word-by-word comparison.
+
+**Attempts.** Rows are only ever inserted. Attempt 1 in a session is the first submission, made before the sentence was shown. Later attempts are coached retries, stored and labelled separately and compared with attempt 1. Plays are counted when the audio actually starts. For attempt 1, replays = plays − 1 (first listen excluded); a retry's plays all count. First-play time, last-play time, time from first play to recording, and recording length are stored. First-listen accuracy (section 4) is not measured in the MVP.
+
+**Failures.** None of these saves anything or counts as an error:
+- the recogniser fails: the recording stays on the page and can be submitted again;
+- the recogniser hears no text: the learner is asked to record again;
+- the microphone is denied or unavailable: a plain message says what to do;
+- the pronunciation assessment fails: listening accuracy is still evaluated, and the feedback says that pronunciation was not assessed.
+
+**Not in the MVP.** Replaying a difficult segment (there is no segment audio). Levels 4–5. A one-play diagnostic. Per-word recogniser confidence (Azure's short-audio API in simple format does not return it).

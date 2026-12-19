@@ -136,6 +136,50 @@ CREATE TABLE IF NOT EXISTS recordings (
     score REAL,
     PRIMARY KEY (item_id, kind)
 );
+-- Listen & Repeat (docs/LISTEN-AND-REPEAT.md): one sentence heard, then said back.
+-- A session is the sentences offered together; attempts are only ever added, never
+-- changed, so the first submission of a sentence in a session stays as it was.
+CREATE TABLE IF NOT EXISTS listening_sessions (
+    id TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL,
+    day TEXT NOT NULL,
+    level INTEGER,               -- NULL: all levels
+    topic TEXT,                  -- NULL: all topics
+    items TEXT NOT NULL          -- JSON list of sentence ids, in order
+);
+CREATE TABLE IF NOT EXISTS listening_attempts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session TEXT NOT NULL,
+    item_id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    day TEXT NOT NULL,
+    attempt_no INTEGER NOT NULL, -- 1: the first submission, before the sentence was shown; 2+: retries after it
+    level INTEGER,
+    topic TEXT,
+    reference TEXT NOT NULL,     -- the sentence as it was then (the content file can change)
+    plays INTEGER,               -- times the sentence was played before this submission
+    replays INTEGER,             -- of those, after the first listen (attempt 1); all of them on a retry
+    first_play_at REAL,          -- unix seconds
+    last_play_at REAL,
+    to_record_s REAL,            -- first play to the start of the recording
+    record_s REAL,               -- length of the recording
+    transcript TEXT,             -- the recogniser's text (it was not told the sentence)
+    stt TEXT,                    -- which recogniser
+    word_accuracy REAL,          -- correct / words that could be judged (uncertain ones left out)
+    coverage REAL,
+    correct INTEGER,
+    substitutions INTEGER,
+    omissions INTEGER,
+    insertions INTEGER,
+    uncertain INTEGER,
+    pron REAL,                   -- Azure's pronunciation score, NULL when not assessed
+    result TEXT,                 -- JSON: words, insertions, metrics, pronunciation, focus
+    pa TEXT,                     -- JSON: Azure's assessment as returned, to work things out again later
+    filename TEXT,
+    mime TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_listening_session ON listening_attempts(session, item_id);
+CREATE INDEX IF NOT EXISTS idx_listening_item ON listening_attempts(item_id);
 """
 
 # Days to wait before a "said smoothly" sentence comes back, by number of good days.
@@ -497,6 +541,81 @@ class Store:
                 [(k, now) for k in new],
             )
         return new
+
+    # ---------- Listen & Repeat ----------
+
+    _LISTEN_FIELDS = ("session", "item_id", "attempt_no", "level", "topic", "reference", "plays", "replays",
+                      "first_play_at", "last_play_at", "to_record_s", "record_s", "transcript", "stt",
+                      "word_accuracy", "coverage", "correct", "substitutions", "omissions", "insertions",
+                      "uncertain", "pron", "result", "pa", "filename", "mime")
+
+    def add_listening_session(self, sid, level, topic, items):
+        now = self.now()
+        with self._conn() as conn:
+            conn.execute(
+                "INSERT INTO listening_sessions (id, created_at, day, level, topic, items) VALUES (?, ?, ?, ?, ?, ?)",
+                (sid, now.isoformat(timespec="seconds"), now.date().isoformat(), level, topic, json.dumps(items)))
+
+    def listening_session(self, sid):
+        with self._conn() as conn:
+            r = conn.execute("SELECT * FROM listening_sessions WHERE id = ?", (sid,)).fetchone()
+        if not r:
+            return None
+        out = dict(r)
+        out["items"] = json.loads(out["items"])
+        return out
+
+    def add_listening_attempt(self, **fields):
+        """Insert one attempt; its number is worked out here (1 for the first in the session)."""
+        now = self.now()
+        with self._conn() as conn:
+            n = conn.execute("SELECT COUNT(*) FROM listening_attempts WHERE session = ? AND item_id = ?",
+                             (fields["session"], fields["item_id"])).fetchone()[0]
+            fields = {**fields, "attempt_no": n + 1}
+            cols = [f for f in self._LISTEN_FIELDS if f in fields]
+            cur = conn.execute(
+                f"INSERT INTO listening_attempts (created_at, day, {', '.join(cols)}) "
+                f"VALUES (?, ?, {', '.join('?' for _ in cols)})",
+                (now.isoformat(timespec="seconds"), now.date().isoformat(), *[fields[c] for c in cols]))
+            return cur.lastrowid, n + 1
+
+    def listening_attempts(self, session=None, item_id=None):
+        q, args = "SELECT * FROM listening_attempts", []
+        where = []
+        if session:
+            where.append("session = ?"); args.append(session)
+        if item_id:
+            where.append("item_id = ?"); args.append(item_id)
+        if where:
+            q += " WHERE " + " AND ".join(where)
+        with self._conn() as conn:
+            rows = [dict(r) for r in conn.execute(q + " ORDER BY id", args)]
+        for r in rows:
+            r["result"] = json.loads(r["result"]) if r["result"] else None
+        return rows
+
+    def listening_attempt(self, attempt_id):
+        with self._conn() as conn:
+            r = conn.execute("SELECT * FROM listening_attempts WHERE id = ?", (attempt_id,)).fetchone()
+        return dict(r) if r else None
+
+    def listening_sessions(self, limit=10):
+        """The latest sessions that have at least one attempt, newest first."""
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT s.* FROM listening_sessions s WHERE EXISTS "
+                "(SELECT 1 FROM listening_attempts a WHERE a.session = s.id) "
+                "ORDER BY s.created_at DESC, s.rowid DESC LIMIT ?", (limit,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def listening_history(self):
+        """Per sentence: the day and first-submission accuracy of its latest session."""
+        out = {}
+        with self._conn() as conn:
+            for r in conn.execute("SELECT item_id, day, word_accuracy FROM listening_attempts "
+                                  "WHERE attempt_no = 1 ORDER BY id"):
+                out[r["item_id"]] = {"last_day": r["day"], "last_accuracy": r["word_accuracy"]}
+        return out
 
     # ---------- translations ----------
 
