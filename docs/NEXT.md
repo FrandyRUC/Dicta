@@ -32,6 +32,7 @@ Part 1 and Part 2. `docs/VISION.md` is the one-page why. Older documents are in
 | Simplification design: one daily line (Part 1 group + one Part 2 question), cards folded into Part 2, sentence practice moved to a library page, old docs archived | PR #52, UNITS part 6 (sections 42–50) |
 | Simplification code: home, daily flow and summary, repair step (`static/repair.js`), cards as Part 2 questions, progress page, sentence library page, README rewritten | PR #53, UNITS section 51 |
 | Three ways in (quick questions / one full answer / both); Part 1 plays the next question at once and judges in the background; shorter Part 1 feedback | PR #54, UNITS section 52 |
+| Transcription by Azure, judging and translation by Claude, chosen in `.env` (STT_PROVIDER, JUDGE_PROVIDER, ANTHROPIC_API_KEY) | UNITS section 60 |
 | Today page and left sidebar per `docs/design/today-reference.png`; CEFR level estimate (four judge scores, composite, target C1); bank-learned %, retest improvement, topic cards; Learning Path shell; level card on My Progress | UNITS section 59 |
 | Part 2 voice loop per DESIGN-HANDOFF phase 1: one-priority feedback layout, English spoken cue (also after the retry), own-recording replay, retry hides the previous feedback and replays the question, upload retry, plain microphone errors, step bar, design tokens | UNITS section 58 |
 

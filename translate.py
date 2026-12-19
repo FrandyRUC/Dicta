@@ -1,12 +1,13 @@
 """Chinese translation of each example sentence, made once and kept in SQLite.
 
-Uses the OpenAI Responses API with the same key as the OpenAI voice.
+Uses the judging model's provider (llm.py): OpenAI's Responses API or Claude.
 """
 
 import json
 import threading
 
 from tts import TTSError, _post, _with_retries
+import llm
 
 INSTRUCTIONS = (
     "You translate English sentences that a machine learning engineer says in a "
@@ -61,19 +62,39 @@ def openai_translate(text, key, model):
     return openai_text(text, key, model, INSTRUCTIONS)
 
 
+def anthropic_translate(text, key, model):
+    try:
+        return _with_retries(lambda: llm.anthropic_text(text, key, model, INSTRUCTIONS, timeout=60, max_tokens=1000))
+    except TTSError as exc:
+        raise TranslationError(str(exc)) from exc
+
+
 class Translator:
-    def __init__(self, config, store, call=openai_translate):
+    """`call` is used whatever the provider when given (tests); otherwise the provider's own."""
+
+    def __init__(self, config, store, call=None):
         self.config = config
         self.store = store
-        self.call = call
+        self._call = call
+
+    @property
+    def call(self):
+        if self._call:
+            return self._call
+        return anthropic_translate if llm.provider(self.config) == "anthropic" else openai_translate
+
+    @call.setter
+    def call(self, fn):
+        self._call = fn
 
     @property
     def enabled(self):
-        return bool(self.config.OPENAI_API_KEY)
+        return bool(llm.key(self.config))
 
     @property
     def model(self):
-        return self.config.OPENAI_TEXT_MODEL
+        c = self.config
+        return c.ANTHROPIC_FAST_MODEL if llm.provider(c) == "anthropic" else c.OPENAI_TEXT_MODEL
 
     def translate(self, text):
         """Cached translation of `text`; calls the model the first time only."""
@@ -81,13 +102,13 @@ class Translator:
         if cached:
             return cached
         if not self.enabled:
-            raise TranslationError("OPENAI_API_KEY is not set")
+            raise TranslationError("no key for the translation model")
         with _locks_guard:
             lock = _locks.setdefault(text, threading.Lock())
         with lock:  # two requests for the same sentence make one call
             cached = self.store.translation(text)
             if cached:
                 return cached
-            zh = self.call(text, self.config.OPENAI_API_KEY, self.model)
+            zh = self.call(text, llm.key(self.config), self.model)
             self.store.save_translation(text, zh, self.model)
             return zh

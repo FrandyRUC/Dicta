@@ -16,5 +16,10 @@ services:
       - OPENAI_TTS_VOICE=${OPENAI_TTS_VOICE:-alloy}
       - OPENAI_TTS_WORD_MODEL=${OPENAI_TTS_WORD_MODEL:-tts-1-hd}
       - TTS_PROVIDER=${TTS_PROVIDER:-auto}
+      - STT_PROVIDER=${STT_PROVIDER:-auto}
+      - JUDGE_PROVIDER=${JUDGE_PROVIDER:-auto}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - ANTHROPIC_FAST_MODEL=${ANTHROPIC_FAST_MODEL:-claude-haiku-5-5}
+      - ANTHROPIC_TEXT_MODEL=${ANTHROPIC_TEXT_MODEL:-claude-sonnet-5-5}
       - CONTENT_FILE=/app/content/${CONTENT_NAME:-sample.md}
     restart: unless-stopped

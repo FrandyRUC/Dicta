@@ -804,3 +804,14 @@ Topic 表示练习内容领域；Practice Type 表示回答形式。两者独立
 - 学习路径：五个主题，每个主题写有几组快问快答、几道完整回答，练过几道、学会几道、几道待复测。点进去就是 Practice 题库，已经选好这个主题。Learning Path 页面就是这五张卡，课程内容以后再说。
 - 我的进度：最上面是等级卡，四项分数各标出 C1 线，旁边是最近几次回答的分数。下面暂时还是原来的内容。
 - 顶栏原来的“今天 / 进度 / 句子库 / ⋯”换成侧栏，句子库和自检放在侧栏下面的 Tools 里。首页的界面文字用英文，跟参考图一致。
+
+### 60. 转写换 Azure，判断换 Claude（2026-12-18）
+
+OpenAI 不是必需的了。三件事各自选服务，写在 `.env` 里：
+
+- **转写**（`STT_PROVIDER`）：`azure` 时，边说边传的短片段（16 kHz WAV）走 Azure 短音频接口，一段大约一秒；整段录音（webm 等）走 Azure 快速转写（fast transcription，`api-version=2024-11-15`），带上题目里的技术词作为短语表。短音频接口失败时自动改用快速转写。
+- **判断和翻译**（`JUDGE_PROVIDER`）：`anthropic` 时用 Claude。要快的（回忆、修、Part 1、翻译）用 `ANTHROPIC_FAST_MODEL`（默认 claude-haiku-5-5），完整回答和卡片用 `ANTHROPIC_TEXT_MODEL`（默认 claude-sonnet-5-5）。提示词跟以前一样，只是换了发送的接口（`llm.py`）。
+- **朗读**照旧由 `TTS_PROVIDER` 决定。
+- `auto` 的意思：转写有 OpenAI key 就用 OpenAI，否则用 Azure；判断有 Anthropic key 就用 Claude，否则用 OpenAI。
+- 自检页会显示现在用的是哪个识别和哪个判断模型。
+- `docker-compose.yml` 把新变量传进容器（只写在 `.env` 里不够）。

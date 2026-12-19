@@ -68,10 +68,13 @@ async function checkConfig(info) {
   const tts = !t.provider ? "没配置自然语音（只能用浏览器的声音）"
     : t.provider === "openai" ? `OpenAI：句子 ${t.model}，单词 ${t.word_model}，声音 ${t.voice}`
     : `Azure：${t.voice}`;
-  const stt = info.stt.provider ? `OpenAI ${info.stt.model}` : "浏览器自带识别";
+  const sttName = { openai: "OpenAI", azure: "Azure" }[info.stt.provider] || "";
+  const stt = info.stt.provider ? `${sttName} ${info.stt.model}` : "浏览器自带识别";
+  const judgeLine = info.judge && info.judge.provider
+    ? `${info.judge.provider === "anthropic" ? "Claude" : "OpenAI"} ${info.judge.model}` : "没配置（答题不会被判断，只算练过）";
   const az = info.azure.enabled ? `已配置（${info.azure.region}）` : "没配置";
   const voices = "speechSynthesis" in window ? speechSynthesis.getVoices().filter((v) => v.lang.startsWith("en")).length : 0;
-  const lines = [`标准音：${tts}`, `识别：${stt}`, `Azure 发音评估：${az}`, `浏览器的英文声音：${voices} 个`];
+  const lines = [`标准音：${tts}`, `识别：${stt}`, `判断：${judgeLine}`, `Azure 发音评估：${az}`, `浏览器的英文声音：${voices} 个`];
   checkRow("config", t.provider ? "ok" : "warn", lines.map(escapeHtml).join("<br>"));
 }
 
@@ -247,15 +250,16 @@ async function checkMicAndStt(info) {
   else checkRow("mic", "ok", `收得到声音${dev}，最大音量 ${Math.round(rec.peak * 100)}%`);
 
   checkRow("stt", "run", "识别中…");
+  const sttName = { openai: "OpenAI", azure: "Azure" }[info.stt.provider] || "";
   const lines = [];
   let worst = "ok";
   const showHeard = (t) => (state.showHeard && t ? `：${escapeHtml(t)}` : "");
   if (info.stt.provider) {
     const text = await transcribe(rec.blob, sentence);
-    if (text === null) { lines.push("✗ OpenAI 识别失败（看服务器日志里的 transcription failed）"); worst = "fail"; }
+    if (text === null) { lines.push(`✗ ${sttName} 识别失败（看服务器日志里的 transcription failed）`); worst = "fail"; }
     else {
       const w = wordsCaught(sentence, text);
-      lines.push(`OpenAI 听出了 ${w.said}/${w.n} 个词${showHeard(text)}`);
+      lines.push(`${sttName} 听出了 ${w.said}/${w.n} 个词${showHeard(text)}`);
       if (w.said < 0.7 * w.n) worst = "warn";
     }
   }
@@ -264,7 +268,7 @@ async function checkMicAndStt(info) {
     lines.push(`浏览器识别听出了 ${w.said}/${w.n} 个词${showHeard(rec.browserText)}`);
     if (!info.stt.provider && w.said < 0.7 * w.n) worst = "warn";
   } else if (!info.stt.provider) {
-    lines.push("✗ 没有 OpenAI，浏览器也不支持语音识别：没法打分");
+    lines.push("✗ 没有配置服务器识别，浏览器也不支持语音识别：没法打分");
     worst = "fail";
   }
   if (worst === "warn") lines.push("听出的词偏少：可能这次没读完整，也可能是录音质量问题，再测一次看看。");
