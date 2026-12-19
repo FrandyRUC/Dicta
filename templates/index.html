@@ -410,7 +410,7 @@
         <div class="practice-bank-head">
           <p class="hero-kicker">Listen &amp; Repeat</p>
           <h1>听一句，原样说回来</h1>
-          <p class="hint">每次一句：只听声音，不看文字，想听几遍都可以；然后录音，把听到的原句说一遍。提交以后才显示原句、中文和逐词对比。重听次数会记下来，但不扣分。一组 5–8 句，大约 5–8 分钟。</p>
+          <p class="hint">每次一句：只听声音，不看文字。放完就开始录，把听到的原句说一遍，说完停一下就自动结束、直接出结果：原句、中文和逐词对照。开口前按空格可以再听，想听几遍都行，重听次数会记下来，但不扣分。一组最多 8 句，大约 5–8 分钟。</p>
         </div>
         <p class="lr-setup" id="lr-setup" hidden></p>
         <div class="lr-levels" id="lr-levels" role="radiogroup" aria-label="难度"></div>
@@ -432,7 +432,7 @@
       <div class="card talk-card session-card" id="lr-run" hidden>
         <div class="card-head session-head">
           <span class="kicker" id="lr-where"></span>
-          <button class="btn small ghost" id="btn-lr-leave" title="结束这一组，看总结（Esc）">结束 <kbd>Esc</kbd></button>
+          <button class="btn small ghost" id="btn-lr-leave" title="结束这一组，看总结（没在录音时按 Esc）">结束这一组</button>
         </div>
         <ol class="loop-steps" id="lr-steps" aria-label="这一句的几步">
           <li data-step="listen">听</li>
@@ -442,7 +442,7 @@
         <div class="listen-row">
           <button class="listen-pill" id="btn-lr-play" title="播放 / 再听一遍（空格）">
             <span class="listen-icon" aria-hidden="true"></span>
-            <span class="listen-text"><b id="lr-play-label">播放这一句</b><small id="lr-play-sub">只放声音 · <kbd>空格</kbd></small></span>
+            <span class="listen-text"><b id="lr-play-label">播放这一句</b><small id="lr-play-sub">只放声音 · 开口前可以再听 · <kbd>空格</kbd></small></span>
           </button>
           <span class="lr-plays" id="lr-plays" aria-live="polite"></span>
         </div>
@@ -458,7 +458,7 @@
           <button class="btn start" id="btn-lr-main"></button>
           <button class="btn" id="btn-lr-alt" hidden></button>
         </div>
-        <p class="keys">空格 播放/重听 · R 录音/停止 · P 听我的录音 · 回车 下一步 · Esc 结束</p>
+        <p class="keys">放完自动开始录 · 开口前 空格 再听 · 说完停一下自动结束（或 回车） · Esc 作废重录 · 回车 下一句 · R 再说一遍 · P 听我的录音</p>
       </div>
 
       <div id="lr-summary" hidden>
