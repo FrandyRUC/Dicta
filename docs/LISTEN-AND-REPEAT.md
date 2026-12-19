@@ -38,10 +38,14 @@ This is not a summarisation or free-speaking exercise. The task is to reproduce 
 
 ### Step 2 — Repeat
 
-- The learner records themselves reproducing the sentence.
-- Provide start/stop recording, playback of the learner's recording, and submit.
+(Revised 2026-12-18 after first use: fewer key presses; no separate submit step.)
+
+- Recording starts by itself when the sentence finishes playing. It waits for the first word, so there is no time pressure.
+- Before the first word, replay is still available: the waiting recording is dropped and not counted, and it starts again when the sentence ends.
+- A pause after speaking ends the recording. Before about 70 % of the sentence's length a pause is usually recalling the rest, so it waits longer. Enter (or the button) ends it at once.
+- An ended recording is sent straight away. There is no separate submit step and no listening to it before sending; the learner's recording can be replayed next to the feedback.
+- Esc while recording drops that recording and starts a fresh one.
 - Do not reveal the reference text before submission.
-- Allow the learner to listen to their own recording before submitting.
 
 ### Step 3 — Evaluate
 
@@ -222,7 +226,7 @@ The first implementation is acceptable when:
 - [x] Sentences play one at a time.
 - [x] Reference text and translation remain hidden before first submission.
 - [x] Replay is unlimited and replay count is recorded accurately.
-- [x] The learner can record, stop, listen to their recording, and submit.
+- [x] The learner can record and finish (a pause or Enter), and the recording is submitted at once; it can be replayed beside the feedback.
 - [x] The response is transcribed and compared with the reference at word level.
 - [x] Pronunciation feedback is reported separately from listening/reproduction accuracy.
 - [x] Uncertain ASR/alignment results are not automatically marked as learner errors.
@@ -276,6 +280,14 @@ What was built, and the decisions the design above left open.
 - its Chinese (the existing translation endpoint);
 - what was recognised;
 - the word-by-word comparison.
+
+**Interaction (revised after first use).** Per sentence the learner listens, speaks and reads the result; ideally that takes no key presses, at most one.
+- Recording starts by itself when the reading ends.
+- A pause ends it: `vad.js`, 1.5 s, or 3 s before 70 % of the expected speaking time, which comes from the reading's length.
+- The recording is sent at once.
+- Space replays before the first word; Esc drops the recording and starts again.
+- In the feedback, Enter goes to the next sentence (which plays by itself) and R says it again (recording at once, no replay).
+- If nothing is said for 15 s, recording stops without sending anything.
 
 **Attempts.** Rows are only ever inserted. Attempt 1 in a session is the first submission, made before the sentence was shown. Later attempts are coached retries, stored and labelled separately and compared with attempt 1. Plays are counted when the audio actually starts. For attempt 1, replays = plays − 1 (first listen excluded); a retry's plays all count. First-play time, last-play time, time from first play to recording, and recording length are stored. First-listen accuracy (section 4) is not measured in the MVP.
 
