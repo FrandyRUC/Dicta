@@ -61,3 +61,13 @@ def test_spoken_cue_is_english_and_names_one_priority():
     assert spoken_cue({"fixed": [0, 0]}, redo=True, marks=marks).startswith("Not fixed yet")
     assert spoken_cue({"fixed": [1]}, redo=True, marks=marks[:1]) == "You fixed it. Well done."
     assert spoken_cue({"fixed": []}, redo=True, marks=[]) is None
+
+
+def test_answer_prompt_carries_speech_measures_and_reply_carries_cefr():
+    from judge import answer_prompt, parse_answer_reply
+    p = answer_prompt({"kind": "behavioural", "text": "Tell me about yourself."}, [], "one two three four", {"speech_s": 2, "long_pauses": 1})
+    assert "RATE: 120 words per minute" in p and "LONG_PAUSES: 1" in p
+    assert "RATE" not in answer_prompt({"kind": "behavioural", "text": "Q"}, [], "x")
+    out = parse_answer_reply('{"content_ok": true, "suggestions": [], "cefr": {"fluency": 70, "coherence": 66, "vocabulary": 72, "grammar": 61}}', 0, 0)
+    assert out["cefr"]["grammar"] == 61
+    assert parse_answer_reply('{"content_ok": true, "suggestions": []}', 0, 0)["cefr"] is None   # missing is not a failure

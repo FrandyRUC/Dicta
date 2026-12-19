@@ -236,7 +236,7 @@ def test_the_loop_answer_redo_retest(client, monkeypatch):
     monkeypatch.setattr(app_module.judge.config, "OPENAI_API_KEY", "k")
     seen = {}
 
-    def judge_answer(q, said, marks=()):
+    def judge_answer(q, said, marks=(), metrics=None):
         seen["answer_marks"] = list(marks)
         return {"content_ok": True, "points": [], "fixed": [1] * len(marks), "content_note": "答到了",
                 "overall": "整体清楚", "corrected": "We used it.",

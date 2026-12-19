@@ -126,6 +126,8 @@ Potential dimensions:
 - **Technical accuracy:** correctness of the technical explanation.
 - **Interaction:** ability to clarify, respond to challenges, and handle follow-up questions.
 
+**Decided 2026-12-18: the learner's level is shown on the CEFR scale (B1, B2, C1, C2) with one composite 0–100 estimate, target C1 for interviews** (details in UNITS section 59). This supersedes "do not show a single overall score" below for the Today and Progress pages; daily per-answer feedback still has no score.
+
 **Use a 0–100 scale where a score is meaningful.** Numeric scores make progress easier to see over time, which is important for this learner. Show separate scores for distinct dimensions (for example, listening comprehension, fluency, grammar, vocabulary, and answer quality) rather than relying only on one overall number. Do not show a single overall score in the current stage. Do not imply false precision: scores need consistent rubrics, comparable tasks, and trend context. Keep brief daily corrections actionable and limited to the highest-impact issue; use fuller score breakdowns in periodic assessments and mock-interview reports. Present feedback progressively so the learner can absorb and apply it rather than face a long list of shortcomings. Track response time and technical accuracy alongside scores, since they are not adequately represented by a language score alone.
 
 ## 9. Long-term expansion

@@ -14,7 +14,13 @@ The approved visual direction is warm, restrained, spacious, and professional—
 
 ### Design reference images
 
-**Overall product screens**
+**Today and navigation — the target (product owner's reference, 2026-12-18)**
+
+![Dicta Today page and sidebar](design/today-reference.png)
+
+This image decides the navigation and the Today page: a left sidebar (Today, Learning Path, Practice, My Progress), a breadcrumb and streak at the top, a greeting, a "Your learning journey" card with the CEFR level, a recommendation card, a recent-improvement card, and the learning path by topic. It is a schematic: the layout is binding, the numbers in it are placeholders. Every number on the real page comes from saved records (UNITS section 59). Where it differs from the SVG below (top pill navigation), this image wins.
+
+**Overall product screens (earlier reference; the session and feedback screens still apply)**
 
 ![Dicta product screens](design/product-overview.svg)
 
@@ -44,7 +50,7 @@ Typography: system sans-serif stack (Inter where available, then platform UI fon
 ### Layout and navigation
 
 - Desktop-first responsive web app.
-- Persistent top navigation with Dicta wordmark and four product areas:
+- Persistent **left sidebar** (see `today-reference.png`) with the Dicta mark and four product areas; tools (sentence library, self-check) below them:
   - **Today** — the next useful action and a concise recent-learning summary.
   - **Learning Path** — a lightweight course/path overview; content authoring and curriculum management are deferred.
   - **Practice** — topic × practice-type question bank and voice-first practice.

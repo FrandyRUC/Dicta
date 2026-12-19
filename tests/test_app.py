@@ -538,7 +538,7 @@ def test_answer_attempt_returns_one_spoken_priority_correction(client, monkeypat
 
     monkeypatch.setattr(app_module.Config, "OPENAI_API_KEY", "test-key")
     item = app_module.bank.questions()[0]
-    monkeypatch.setattr(app_module.judge, "judge_answer", lambda question, said, marks: {
+    monkeypatch.setattr(app_module.judge, "judge_answer", lambda question, said, marks, **kw: {
         "content_ok": True,
         "overall": "Your explanation is clear.",
         "corrected": said,
@@ -572,7 +572,7 @@ def test_redo_gets_a_spoken_cue_on_the_marks(client, monkeypatch):
     import app as app_module
     monkeypatch.setattr(app_module.Config, "OPENAI_API_KEY", "test-key")
     item = app_module.bank.questions()[0]
-    monkeypatch.setattr(app_module.judge, "judge_answer", lambda question, said, marks: {
+    monkeypatch.setattr(app_module.judge, "judge_answer", lambda question, said, marks, **kw: {
         "content_ok": True, "overall": "", "corrected": "", "points": [], "fixed": [],
         "suggestions": [{"column": "language", "said": "a", "better": "A better.", "why": ""},
                         {"column": "language", "said": "b", "better": "B better.", "why": ""}]})
@@ -634,3 +634,30 @@ def test_question_bank_parser_assigns_explicit_topics():
 """)
     assert quick[0]["topic"] == "Recommendation Systems"
     assert all(q["practice_type"] == "Part 1 Quick Questions" for q in quick[0]["questions"])
+
+
+def test_home_reports_only_saved_evidence(client, monkeypatch):
+    """Nothing practised yet: no level, nothing learned, no improvement; a recommendation from the bank."""
+    import app as app_module
+    body = client.get("/api/home").get_json()
+    assert body["level"]["ready"] is False and body["level"]["target"] == "C1"
+    assert body["bank"]["learned"] == 0 and body["bank"]["total"] > 0
+    assert body["improvement"] is None and body["last_practice"] is None
+    assert [t["topic"] for t in body["topics"]] == list(app_module.questions_mod.TOPICS)
+    assert body["recommendation"]["part"] == "new"
+
+    # three judged first answers with CEFR scores: an estimate appears
+    monkeypatch.setattr(app_module.Config, "OPENAI_API_KEY", "test-key")
+    q = app_module.bank.questions()
+    seen = {}
+    def fake(question, said, marks, **kw):
+        seen["metrics"] = kw.get("metrics")
+        return {"content_ok": True, "overall": "", "corrected": "", "points": [], "fixed": [], "suggestions": [],
+                "cefr": {"fluency": 80, "coherence": 76, "vocabulary": 78, "grammar": 74}}
+    monkeypatch.setattr(app_module.judge, "judge_answer", fake)
+    for item in q[:3]:
+        client.post("/api/answer-attempts", data={"kind": "answer", "ref": item["id"], "try_no": "1", "hint": "0",
+                                                  "speech_s": "70", "long_pauses": "2", "transcript": "an answer"})
+    assert seen["metrics"]["long_pauses"] == 2
+    level = client.get("/api/home").get_json()["level"]
+    assert level["ready"] and level["score"] == 77 and level["level"] == "C1" and level["to_target"] == 0
