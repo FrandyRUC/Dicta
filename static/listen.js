@@ -1,12 +1,15 @@
 "use strict";
 
 /* ---------- Listen & Repeat (docs/LISTEN-AND-REPEAT.md) ----------
-   One sentence at a time: listen (audio only, as many times as wanted; the plays are
-   counted, never penalised) → record the sentence as heard → listen to the recording,
-   record again or submit → the server transcribes it (the recogniser is not told the
-   sentence), assesses pronunciation, compares word by word and saves the attempt →
-   only then the sentence, its Chinese, the transcript and the comparison are shown.
-   After that: retry (kept apart from the first submission) or the next sentence.
+   One sentence at a time, with as few key presses as possible:
+   the sentence plays (audio only) → recording starts by itself when it ends → the
+   learner says it back → a pause ends the recording (or Enter) → it is sent at once →
+   the sentence, its Chinese, the transcript and the comparison are shown → Enter for
+   the next sentence (it plays by itself), R to say it again.
+
+   Before the first word, Space plays the sentence again: the waiting recording is
+   dropped, not counted, and starts again when the sentence ends. The plays are counted,
+   never penalised. Esc while recording drops that recording and starts a fresh one.
 
    The text is never on the page before the first submission: the session gives ids and
    the audio comes from /api/listening/audio/<id>. Only when no natural voice is set up
@@ -16,22 +19,24 @@
    error: nothing is saved, and the recording stays on the page to send again.
 
    Uses app.js (api, $, toast, speak, stopSpeech, escapeHtml, fx, state, switchView,
-   toPcm16k, reportClient), recall.js (pcmToWav), answer.js (micProblem) and
-   activity.js (markActive, addSpeech), all loaded before this file. */
+   toPcm16k, reportClient, sleep), vad.js (createVad, expectedSpeakingMs), recall.js
+   (pcmToWav), answer.js (micProblem) and activity.js (markActive, addSpeech), all
+   loaded before this file. */
 
 const LR = {
-  maxRecordS: 45,        // Level 3 sentences are up to 20 s; this only ends a forgotten recording
   minRecordS: 0.6,
-  voiceRms: 0.02,        // louder than this counts as voice in the level meter
   paMaxS: 29.5,          // Azure assesses pronunciation on at most 30 s
+  // when a pause ends the recording (vad.js): before about 70 % of the time the sentence
+  // takes, a pause is usually recalling the rest, so it waits longer
+  vad: { silenceMs: 1500, earlySilenceMs: 3000, noSpeechMs: 15000, maxMs: 45000 },
 };
 
 const lr = {
   overview: null, level: null, topic: "",
   session: null, list: [], i: 0, cur: null, browserVoice: false,
   phase: "home", gen: 0,
-  plays: 0, firstPlayAt: null, lastPlayAt: null, audio: null,
-  rec: null, take: null,          // take: {blob, url, seconds, voiced} — the recording waiting to be sent
+  plays: 0, firstPlayAt: null, lastPlayAt: null, audio: null, modelMs: 0,
+  rec: null, take: null,          // take: {blob, url, seconds, ...} — a recording waiting to be (re)sent
   attempts: [],                   // replies for the current sentence (first, then retries)
   main: null, alt: null,
 };
@@ -120,6 +125,7 @@ function lrStatus(text, cls = "") {
 function lrButtons(main = null, alt = null) {
   const m = $("btn-lr-main"), a = $("btn-lr-alt");
   m.hidden = !main;
+  m.disabled = false;
   m.innerHTML = main ? main.label : "";
   lr.main = main ? main.action : null;
   a.hidden = !alt;
@@ -142,18 +148,13 @@ function showListenSentence() {
   lr.gen++;
   lr.cur = lr.list[lr.i];
   dropTake();
-  Object.assign(lr, { attempts: [], plays: 0, firstPlayAt: null, lastPlayAt: null, phase: "listen" });
+  Object.assign(lr, { attempts: [], plays: 0, firstPlayAt: null, lastPlayAt: null, phase: "listen", modelMs: 0 });
   const c = lr.cur;
   $("lr-where").textContent = `Listen & Repeat · 第 ${lr.i + 1} 句，共 ${lr.list.length} 句 · Level ${c.level} · ${c.topic}`;
   $("lr-feedback").hidden = true;
   $("lr-feedback").innerHTML = "";
   $("lr-mine").hidden = true;
   $("lr-meter").hidden = true;
-  lrStep("listen");
-  renderPlays();
-  lrButtons({ label: "● 开始复述 <kbd>R</kbd>", action: startListenRecording });
-  $("btn-lr-main").disabled = true;              // hear it at least once first
-  lrStatus("先听。原句在提交以后才会显示。", "listen");
   playListenSentence();
 }
 
@@ -161,7 +162,7 @@ function renderPlays() {
   const n = lr.plays;
   const after = lr.attempts.length ? "（看过原句后）" : "";
   $("lr-plays").textContent = n ? `已播放 ${n} 次${after}` : "";
-  $("lr-play-label").textContent = n ? "再听一遍" : "播放这一句";
+  $("lr-play-label").textContent = lr.attempts.length ? "再听原句" : (n ? "再听一遍" : "播放这一句");
 }
 
 function stopListenAudio() {
@@ -169,12 +170,24 @@ function stopListenAudio() {
   $("btn-lr-play").classList.remove("playing");
 }
 
-/* Play the model reading; one play is counted when the sound actually starts. */
+/* Play the model reading; one play is counted when the sound actually starts.
+   Before the first submission, recording starts by itself when the reading ends. */
 async function playListenSentence() {
-  if (lr.rec || lr.phase === "sending") return;
+  if (lr.phase === "sending") return;
+  if (lr.rec) {
+    if (lr.rec.voiced) return;               // already speaking: a replay would be recorded
+    dropRecording();                         // waiting for the first word: drop it, play again
+  }
   stopListenAudio();
   stopSpeech();
   const gen = lr.gen;
+  const before = lr.phase === "feedback";    // after the reveal: just listen, no recording
+  if (!before) {
+    lr.phase = "listen";
+    lrStep("listen");
+    lrButtons();
+    lrStatus("🔊 听…", "listen");
+  }
   const pill = $("btn-lr-play");
   const counted = () => {
     if (gen !== lr.gen) return;
@@ -185,45 +198,51 @@ async function playListenSentence() {
     renderPlays();
     if (typeof markActive === "function") markActive();
   };
-  const done = () => {
+  const done = (ok) => {
     if (gen !== lr.gen) return;
     pill.classList.remove("playing");
-    if (lr.phase === "listen" || lr.phase === "recorded") {
-      $("btn-lr-main").disabled = false;
-      if (lr.phase === "listen") lrStatus(lr.attempts.length ? "准备好了就再复述一次（R）。" : "听清了就开始复述（R），没听清可以再听（空格）。", "idle");
+    if (lr.phase !== "listen") return;
+    if (ok) startListenRecording();
+    else {
+      lrButtons({ label: "● 开始说 <kbd>R</kbd>", action: startListenRecording });
+      if (!lr.plays) $("btn-lr-main").disabled = true;
     }
   };
   pill.classList.add("playing");
   if (lr.browserVoice) {
     counted();
-    await speak(lr.cur.text, "sentence");
-    done();
+    const t0 = performance.now();
+    const r = await speak(lr.cur.text, "sentence");
+    if (r === "ended") lr.modelMs = performance.now() - t0;
+    done(r === "ended");
     return;
   }
   const a = new Audio(`/api/listening/audio/${encodeURIComponent(lr.cur.id)}`);
   lr.audio = a;
   let started = false;
+  a.addEventListener("loadedmetadata", () => { if (isFinite(a.duration)) lr.modelMs = a.duration * 1000; });
   a.addEventListener("playing", () => { if (!started) { started = true; counted(); } });
-  a.addEventListener("ended", () => { if (lr.audio === a) lr.audio = null; done(); });
+  a.addEventListener("ended", () => { if (lr.audio === a) lr.audio = null; done(true); });
   a.addEventListener("error", () => {
     if (lr.audio !== a) return;
     lr.audio = null;
-    pill.classList.remove("playing");
-    lrStatus("这一句的音频没放出来（朗读服务出错或网络问题）。再点一次试试。", "idle");
+    lrStatus("这一句的音频没放出来（朗读服务出错或网络问题）。按空格再试。", "idle");
     if (typeof reportClient === "function") reportClient("listen_audio", lr.cur.id, "audio element error");
+    done(false);
   }, { once: true });
   try { await a.play(); } catch (e) {
     if (e.name === "AbortError") return;
-    pill.classList.remove("playing");
-    lrStatus(e.name === "NotAllowedError" ? "浏览器不让自动播放：点一下「播放这一句」。" : "播放失败，再点一次试试。", "idle");
+    lrStatus(e.name === "NotAllowedError" ? "浏览器不让自动播放：按空格或点「播放这一句」。" : "播放失败，按空格再试。", "idle");
+    done(false);
   }
 }
 
 /* ---------- recording ---------- */
 
+/* Start recording; it waits for the first word, and a pause after speaking ends it. */
 async function startListenRecording() {
   if (lr.rec || !lr.cur || lr.phase === "sending") return;
-  if (!lr.plays && !lr.attempts.length) { lrStatus("先听一遍再复述。", "idle"); return; }
+  if (!lr.plays && !lr.attempts.length) { lrStatus("先听一遍再复述。按空格播放。", "idle"); return; }
   stopListenAudio();
   stopSpeech();
   const gen = lr.gen;
@@ -231,10 +250,13 @@ async function startListenRecording() {
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
   } catch (e) {
-    if (gen === lr.gen) lrStatus(micProblem(e).replace("再按回车", "再按 R"), "idle");
+    if (gen !== lr.gen) return;
+    lr.phase = "listen";
+    lrButtons({ label: "● 开始说 <kbd>R</kbd>", action: startListenRecording });
+    lrStatus(micProblem(e).replace("再按回车", "再按 R"), "idle");
     return;
   }
-  if (gen !== lr.gen || state.view !== "listen") { stream.getTracks().forEach((t) => t.stop()); return; }
+  if (gen !== lr.gen || state.view !== "listen" || lr.rec) { stream.getTracks().forEach((t) => t.stop()); return; }
   const rec = { stream, chunks: [], gen, started: 0, voiced: false, firstVoice: 0, lastVoice: 0 };
   try {
     rec.recorder = new MediaRecorder(stream);
@@ -248,17 +270,20 @@ async function startListenRecording() {
   lr.phase = "recording";
   rec.recorder.ondataavailable = (e) => { if (e.data.size) rec.chunks.push(e.data); };
   rec.stopped = new Promise((resolve) => { rec.recorder.onstop = resolve; });
-  rec.toRecordS = lr.firstPlayAt ? Date.now() / 1000 - lr.firstPlayAt : null;
-  fx.recStart();
-  rec.recorder.start();
-  rec.started = performance.now();
   lrStep("repeat");
   $("lr-mine").hidden = true;
   $("lr-meter").hidden = false;
-  $("btn-lr-play").disabled = true;
-  lrButtons({ label: "■ 说完了 <kbd>R</kbd>", action: stopListenRecording });
-  $("btn-lr-main").disabled = false;
-  lrStatus(lr.attempts.length ? "🎙 再说一遍原句" : "🎙 把刚才听到的句子原样说出来", "rec");
+  $("lr-clock").textContent = "等你开口…";
+  lrButtons({ label: "说完了 <kbd>⏎</kbd>", action: stopListenRecording },
+    { label: "作废重录 <kbd>Esc</kbd>", action: restartListenRecording });
+  const again = lr.attempts.length ? "再说一遍原句" : "把听到的句子原样说出来";
+  lrStatus(`🎙 ${again}，说完停一下就会自动结束。还没开口时按空格可以再听`, "rec");
+  fx.recStart();
+  await sleep(160);                         // the start beep is not recorded
+  if (lr.rec !== rec) return;
+  rec.recorder.start();
+  rec.started = performance.now();
+  rec.toRecordS = lr.firstPlayAt ? Date.now() / 1000 - lr.firstPlayAt : null;
   watchListenLevel(rec);
 }
 
@@ -270,6 +295,10 @@ function watchListenLevel(rec) {
   an.fftSize = 1024;
   ctx.createMediaStreamSource(rec.stream).connect(an);
   const buf = new Float32Array(an.fftSize);
+  // how long the sentence takes to say: from the length of the reading when known
+  const modelMs = lr.modelMs || (lr.cur.seconds || 4) * 1000;   // the estimate before the audio's length is known
+  const expectedMs = expectedSpeakingMs("", modelMs);
+  const vad = createVad({ ...LR.vad, expectedMs: Math.max(1500, expectedMs) });
   const tick = () => {
     if (lr.rec !== rec) return;
     an.getFloatTimeDomainData(buf);
@@ -277,30 +306,65 @@ function watchListenLevel(rec) {
     for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
     const rms = Math.sqrt(sum / buf.length);
     const now = performance.now();
-    if (rms > LR.voiceRms) {
-      rec.voiced = true;
+    const r = vad.step(rms, now);
+    if (r.loud) {
       if (!rec.firstVoice) rec.firstVoice = now;
       rec.lastVoice = now;
     }
+    if (r.spoke && !rec.voiced) {
+      rec.voiced = true;
+      lrStatus("🎙 在听…说完停一下，或者按回车", "rec");
+    }
     $("lr-level").style.width = `${Math.min(100, rms * 600)}%`;
-    const s = (now - rec.started) / 1000;
-    $("lr-clock").textContent = `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
-    if (s >= LR.maxRecordS) { stopListenRecording(); return; }
+    if (rec.voiced) {
+      const s = (now - rec.started) / 1000;
+      $("lr-clock").textContent = `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+    }
+    if (r.action === "stop") { stopListenRecording(); return; }
+    if (r.action === "nospeech") { listenNoSpeech(); return; }
     requestAnimationFrame(tick);
   };
   requestAnimationFrame(tick);
 }
 
+/* Close the microphone; the recording's chunks stay on `rec`. */
+function closeListenRec(rec) {
+  try { if (rec.recorder.state !== "inactive") rec.recorder.stop(); } catch { /* already stopped */ }
+  rec.stream.getTracks().forEach((t) => t.stop());
+  if (rec.ctx) rec.ctx.close().catch(() => {});
+  if (lr.rec === rec) lr.rec = null;
+  $("lr-meter").hidden = true;
+}
+
+/* Drop the recording in progress without sending it. */
+function dropRecording() {
+  if (lr.rec) closeListenRec(lr.rec);
+}
+
+/* Esc while recording: this one does not count, start a fresh one. */
+function restartListenRecording() {
+  if (!lr.rec) return;
+  dropRecording();
+  lrStatus("这一段作废了，重新说。", "rec");
+  startListenRecording();
+}
+
+/* Nothing said for a while: stop waiting, without sending anything. */
+function listenNoSpeech() {
+  dropRecording();
+  lr.phase = "listen";
+  lrStep("listen");
+  lrButtons({ label: "● 开始说 <kbd>R</kbd>", action: startListenRecording });
+  lrStatus("没听到你说话。按空格再听一遍，或者按 R 开始说。", "idle");
+}
+
+/* The recording ended (a pause, Enter, or the button): send it straight away. */
 async function stopListenRecording() {
   const rec = lr.rec;
   if (!rec) return;
+  if (!rec.started) { dropRecording(); return; }    // still in the start beep: nothing recorded yet
   const seconds = (performance.now() - rec.started) / 1000;
-  if (rec.recorder.state !== "inactive") rec.recorder.stop();
-  rec.stream.getTracks().forEach((t) => t.stop());
-  if (rec.ctx) rec.ctx.close().catch(() => {});
-  lr.rec = null;
-  $("lr-meter").hidden = true;
-  $("btn-lr-play").disabled = false;
+  closeListenRec(rec);
   await rec.stopped;
   if (rec.gen !== lr.gen) return;
   if (rec.voiced && typeof addSpeech === "function") addSpeech(Math.min(60000, rec.lastVoice - rec.firstVoice));
@@ -308,23 +372,20 @@ async function stopListenRecording() {
   if (!blob.size || seconds < LR.minRecordS || !rec.voiced) {
     lr.phase = "listen";
     lrStep("listen");
-    lrButtons({ label: "● 重新录 <kbd>R</kbd>", action: startListenRecording });
-    lrStatus(!rec.voiced ? "没录到声音：看看麦克风是不是静音了，再录一次。这次不算。" : "录得太短了，再录一次。这次不算。", "idle");
+    lrButtons({ label: "● 开始说 <kbd>R</kbd>", action: startListenRecording });
+    lrStatus(!rec.voiced ? "没录到说话的声音：看看麦克风是不是静音了，按 R 再说。这次不算。" : "录得太短了，按 R 再说。这次不算。", "idle");
     return;
   }
   lr.take = { blob, url: URL.createObjectURL(blob), seconds, toRecordS: rec.toRecordS, plays: lr.plays,
     firstPlayAt: lr.firstPlayAt, lastPlayAt: lr.lastPlayAt };
-  lr.phase = "recorded";
-  renderTake();
-  lrButtons({ label: "提交 <kbd>⏎</kbd>", action: submitListenTake },
-    { label: "重新录 <kbd>R</kbd>", action: startListenRecording });
-  lrStatus("可以先听一下自己的录音（P），满意就提交；不满意就重新录。", "idle");
+  submitListenTake();
 }
 
+/* After a failed send, the recording that is still on the page. */
 function renderTake() {
   const t = lr.take;
   $("lr-mine").innerHTML = t
-    ? `<button class="btn small" id="btn-lr-mine">▶ 听我的录音 <kbd>P</kbd></button><span class="hint">${t.seconds.toFixed(1)} 秒</span>`
+    ? `<button class="btn small" id="btn-lr-mine">▶ 听这段录音 <kbd>P</kbd></button><span class="hint">${t.seconds.toFixed(1)} 秒</span>`
     : "";
   $("lr-mine").hidden = !t;
 }
@@ -334,8 +395,10 @@ function dropTake() {
   lr.take = null;
 }
 
+/* The recording waiting to be re-sent, else the latest one with feedback. */
 function playListenMine(url) {
-  const u = url || (lr.take && lr.take.url);
+  const last = lr.attempts[lr.attempts.length - 1];
+  const u = url || (lr.take && lr.take.url) || (last && last.mineUrl);
   if (!u) return;
   stopListenAudio();
   stopSpeech();
@@ -359,7 +422,7 @@ async function listenUploadBlob(t) {
   return { blob: t.blob, name: "repeat." + ext };
 }
 
-/* ---------- submit and reveal ---------- */
+/* ---------- send and reveal ---------- */
 
 async function submitListenTake() {
   const t = lr.take;
@@ -367,6 +430,7 @@ async function submitListenTake() {
   const gen = lr.gen;
   lr.phase = "sending";
   lrButtons();
+  $("lr-mine").hidden = true;
   lrStep("feedback");
   lrStatus("正在识别和对照…", "busy");
   const sent = performance.now();
@@ -402,36 +466,31 @@ async function submitListenTake() {
   lr.take = null;
   lr.attempts.push(res);
   if (typeof reportClient === "function") {
-    reportClient("listen_timing", lr.cur.id, `第 ${res.attempt.attempt_no} 次复述：提交后 ${((performance.now() - sent) / 1000).toFixed(2)} 秒出结果（服务器 ${res.ms} ms）`);
+    reportClient("listen_timing", lr.cur.id, `第 ${res.attempt.attempt_no} 次复述：停止后 ${((performance.now() - sent) / 1000).toFixed(2)} 秒出结果（服务器 ${res.ms} ms）`);
   }
   renderListenFeedback();
 }
 
 /* Nothing was saved. The recording stays here unless sending it again cannot help. */
 function listenSubmitFailed(e) {
-  lr.phase = "recorded";
+  lr.phase = "failed";
   lrStep("repeat");
   if (typeof reportClient === "function") reportClient("listen_upload", lr.cur.id, e.message);
-  const again = { label: "重新录 <kbd>R</kbd>", action: startListenRecording };
-  if (e.status === 422 && e.body && e.body.no_speech) {
+  const again = { label: "重新说 <kbd>R</kbd>", action: startListenRecording };
+  const refused = (e.status === 422 && e.body && e.body.no_speech) || (e.status >= 400 && e.status < 500 && e.status !== 503);
+  if (refused) {
     dropTake();
     renderTake();
     lr.phase = "listen";
     lrButtons(again);
-    lrStatus("没有识别出文字，这次不算。说大声、清楚一点，再录一次。", "idle");
-  } else if (e.status === 503) {
-    lrButtons({ label: "提交 <kbd>⏎</kbd>", action: submitListenTake }, again);
-    lrStatus(e.message, "idle");
-  } else if (e.status >= 400 && e.status < 500) {
-    dropTake();
-    renderTake();
-    lr.phase = "listen";
-    lrButtons(again);
-    lrStatus(`服务器收不了这段录音（${e.message}）。这不算你听错了，再录一次。`, "idle");
-  } else {
-    lrButtons({ label: "重新提交 <kbd>⏎</kbd>", action: submitListenTake }, again);
-    lrStatus(`没评估成（${e.message}）。录音还在，没有丢，可以重新提交。这次不算。`, "idle");
+    lrStatus(e.status === 422
+      ? "没有识别出文字，这次不算。说大声、清楚一点，按 R 再说。"
+      : `服务器收不了这段录音（${e.message}）。这不算你听错了，按 R 再说。`, "idle");
+    return;
   }
+  renderTake();
+  lrButtons({ label: "重新提交 <kbd>⏎</kbd>", action: submitListenTake }, again);
+  lrStatus(e.status === 503 ? e.message : `没评估成（${e.message}）。录音还在，没有丢，可以重新提交。这次不算。`, "idle");
 }
 
 const LR_STATUS = {
@@ -567,7 +626,7 @@ function nextListenSentence() {
 
 async function finishListenSession() {
   lr.gen++;
-  if (lr.rec) await stopListenRecording();
+  dropRecording();
   stopListenAudio();
   dropTake();
   const sid = lr.session;
@@ -613,15 +672,11 @@ function leaveListenSession() {
 }
 
 /* Leaving the page: a recording in progress is dropped; what was submitted is saved. */
+
+/* Leaving the page: a recording in progress is dropped; what was sent is saved. */
 function cancelListen() {
   lr.gen++;
-  if (lr.rec) {
-    const rec = lr.rec;
-    lr.rec = null;
-    try { if (rec.recorder.state !== "inactive") rec.recorder.stop(); } catch { /* already stopped */ }
-    rec.stream.getTracks().forEach((t) => t.stop());
-    if (rec.ctx) rec.ctx.close().catch(() => {});
-  }
+  dropRecording();
   stopListenAudio();
   dropTake();
   if (lr.phase !== "home" && lr.phase !== "summary") {
@@ -669,14 +724,21 @@ function wireListen() {
       return;
     }
     if (e.target.closest("button") && (k === " " || k === "enter")) e.preventDefault();
-    if (k === " ") { e.preventDefault(); if (!lr.rec) playListenSentence(); }
+    if (k === " ") { e.preventDefault(); playListenSentence(); }
     else if (k === "r") {
       e.preventDefault();
-      if (lr.rec) stopListenRecording();
-      else if (lr.phase !== "sending" && !$("btn-lr-main").disabled) startListenRecording();
+      if (lr.rec) restartListenRecording();
+      else if (lr.phase !== "sending") startListenRecording();
     } else if (k === "p") playListenMine();
-    else if (k === "enter") { e.preventDefault(); if (lr.main && !$("btn-lr-main").disabled && !$("btn-lr-main").hidden) lr.main(); }
-    else if (k === "escape") { e.preventDefault(); leaveListenSession(); }
+    else if (k === "enter") {
+      e.preventDefault();
+      if (lr.rec) { if (lr.rec.voiced) stopListenRecording(); }
+      else if (lr.main && !$("btn-lr-main").disabled && !$("btn-lr-main").hidden) lr.main();
+    } else if (k === "escape") {
+      e.preventDefault();
+      if (lr.rec) restartListenRecording();
+      else leaveListenSession();
+    }
   });
 }
 
