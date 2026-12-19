@@ -28,6 +28,7 @@ from judge import Judge, JudgeError, spoken_cue
 import units as units_mod
 import cards as cards_mod
 import questions as questions_mod
+import level as level_mod
 import json
 
 app = Flask(__name__)
@@ -338,6 +339,50 @@ def api_answer_progress():
     return jsonify(quick=quick_progress(quick_bank.groups(), store.answer_rows("quick"), today),
                    answer=answer_overview(qs, sched, today), retests=retests,
                    streak=current_streak(), usage=store.usage_today(Config.USAGE_IDLE_SECONDS))
+
+
+@app.route("/api/home")
+@login_required
+def api_home():
+    """Everything the Today page shows (docs/UNITS.md, section 59), from saved records only:
+    the CEFR estimate, how much of the question bank is learned, what to practise next,
+    what the retests show, and each topic's counts."""
+    today = store.today()
+    iso = today.isoformat()
+    qs, rows = bank.questions(), store.answer_rows("answer")
+    sched = answer_schedule(rows, today)
+    groups, quick_rows = quick_bank.groups(), store.answer_rows("quick")
+    qstates = quick_states(groups, quick_rows, today)
+
+    topics = []
+    for t in questions_mod.TOPICS:
+        tq = [q for q in qs if q.get("topic") == t]
+        tg = [g for g in groups if g.get("topic") == t]
+        st = [sched.get(q["id"]) or {} for q in tq] + [qstates.get(g["id"]) or {} for g in tg]
+        topics.append({"topic": t, "full": len(tq), "quick": len(tg), "total": len(st),
+                       "started": sum(1 for s in st if s.get("stage")),
+                       "learned": sum(1 for s in st if s.get("learned")),
+                       "due": sum(1 for s in st if s.get("stage") and not s.get("learned") and s.get("due") and s["due"] <= iso)})
+    total = sum(t["total"] for t in topics)
+    learned = sum(t["learned"] for t in topics)
+
+    offers = plan_answers(qs, sched, today)
+    rec = None
+    if offers:
+        q, part = offers[0]
+        rec = {"kind": q["kind"], "topic": q.get("topic"), "part": part, "practice_type": q.get("practice_type"), "minutes": 8}
+    picked = plan_quick_groups(groups, quick_rows, today)
+    quick = ({"title": picked[0]["group_title"], "topic": picked[0].get("topic"), "part": picked[0]["part"], "minutes": 4}
+             if picked else None)
+
+    retests = recent_retests(rows)
+    improvement = ({"fixed": sum(r["fixed"] for r in retests), "of": sum(r["of"] for r in retests), "retests": len(retests)}
+                   if retests else None)
+    last = max([r["created_at"] for r in rows + quick_rows if r.get("created_at")], default=None)
+    return jsonify(day=iso, streak=current_streak(), level=level_mod.estimate(rows),
+                   bank={"learned": learned, "total": total, "pct": round(100 * learned / total) if total else 0},
+                   recommendation=rec, quick=quick, improvement=improvement, topics=topics,
+                   last_practice=last, done=today in store.done_days())
 
 
 @app.route("/api/recall-next")
@@ -914,7 +959,7 @@ def api_answer_attempt():
                 verdict = judge.judge_redo(item, transcript, marks) if marks else {"fixed": [], "note": ""}
                 passed = False                       # a second answer is practice
             else:
-                verdict = judge.judge_answer(item, transcript, marks)
+                verdict = judge.judge_answer(item, transcript, marks, metrics=metrics)
                 content_ok = verdict["content_ok"]
                 passed = answer_passed(try_no, hint, content_ok, speech_s, ANSWER_MIN_SPEECH_S)
                 for m in verdict["suggestions"]:     # the better versions can be listened to

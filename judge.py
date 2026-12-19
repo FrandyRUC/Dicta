@@ -11,6 +11,7 @@ import re
 
 from tts import TTSError, _post
 from translate import _output_text
+from level import parse_cefr
 
 PASS_MEANING = 80
 
@@ -148,7 +149,7 @@ class Judge:
         out["model"] = model
         return out
 
-    def judge_answer(self, question, said, marks=()):
+    def judge_answer(self, question, said, marks=(), metrics=None):
         """Level 4, first answer (a retest too, when there are marks from before): the
         content in one sentence, at most two changes to the English, and whether the
         earlier marks are now right. A long answer: the text model, standard tier."""
@@ -156,7 +157,7 @@ class Judge:
             raise JudgeError("OPENAI_API_KEY is not set")
         marks = list(marks)
         model = self.config.OPENAI_TEXT_MODEL
-        reply = self.call(answer_prompt(question, marks, said), self.config.OPENAI_API_KEY, model, tier=None,
+        reply = self.call(answer_prompt(question, marks, said, metrics), self.config.OPENAI_API_KEY, model, tier=None,
                           timeout=30, instructions=ANSWER_INSTRUCTIONS)
         out = parse_answer_reply(reply, len(question.get("points") or []) if question["kind"] in ("design", "card") else 0, len(marks))
         out["model"] = model
@@ -282,7 +283,13 @@ Reply with one JSON object only, no code fences:
                  "better": the same stretch with the fewest changes that make it clear, correct, natural spoken English, as it reads in "corrected". Keep his words and structure wherever they are fine. Never add facts, numbers or experience he did not say.
                  "why": a short note in Simplified Chinese}
    [] when nothing is worth changing.
- "fixed": one true/false per MARK, in order: true when, in SAID, he now gets across what BETTER says, clearly and correctly (other words are fine), or no longer makes that mistake; false when he makes the same mistake again or leaves the idea out. [] when there are no MARKS.}
+ "fixed": one true/false per MARK, in order: true when, in SAID, he now gets across what BETTER says, clearly and correctly (other words are fine), or no longer makes that mistake; false when he makes the same mistake again or leaves the idea out. [] when there are no MARKS,
+ "cefr": his spoken English in this answer rated on the CEFR (Common European Framework of Reference) spoken-production descriptors, four integers from 0 to 100:
+   {"fluency": how smoothly he keeps going: few false starts, restarts and word searches (use RATE and LONG_PAUSES when given),
+    "coherence": whether the answer is organised and the ideas are linked so a listener can follow it,
+    "vocabulary": range and precision of words and collocations for technical interview talk,
+    "grammar": grammatical control: errors, and whether they get in the way of meaning}
+   Scale: 0–39 A2 or below, 40–59 B1, 60–74 B2, 75–89 C1, 90–100 C2. Rate what this answer shows, not what he might do elsewhere. Be calibrated, not generous: C1 means a listener at a technology company would find it fluent and precise with only occasional slips.}
 
 A transcript cannot show punctuation, capital letters or hesitation: never judge those, and ignore filler words like um unless there are so many they get in the way.
 Do not mark down spelling variants of technical terms or numbers written as digits.
@@ -324,11 +331,17 @@ def _question_line(question):
     return question["kind"], question["text"]
 
 
-def answer_prompt(question, marks, said):
+def answer_prompt(question, marks, said, metrics=None):
     points = "\n".join(f"{n}. {p}" for n, p in enumerate(question.get("points") or [], 1)) or "(none)"
     kind, text = _question_line(question)
+    speech = ""
+    m = metrics or {}
+    if m.get("speech_s") and said:
+        speech += f"RATE: {round(len(said.split()) / (m['speech_s'] / 60))} words per minute of speaking\n"
+    if m.get("long_pauses") is not None:
+        speech += f"LONG_PAUSES: {m['long_pauses']} pauses of 2 seconds or more\n"
     return (f"KIND: {kind}\nQUESTION: {text}\nPOINTS:\n{points}\n"
-            f"MARKS:\n{_marks_text(marks)}\nSAID: {said}")
+            f"MARKS:\n{_marks_text(marks)}\n{speech}SAID: {said}")
 
 
 def redo_prompt(question, marks, said):
@@ -363,7 +376,8 @@ def parse_answer_reply(text, n_points, n_marks):
     return {"content_ok": ok, "points": points, "fixed": fixed,
             "content_note": str(data.get("content_note") or "").strip()[:200],
             "overall": str(data.get("overall") or "").strip()[:300],
-            "corrected": str(data.get("corrected") or "").strip()[:4000], "suggestions": out[:2]}
+            "corrected": str(data.get("corrected") or "").strip()[:4000], "suggestions": out[:2],
+            "cefr": parse_cefr(data.get("cefr"))}
 
 
 def spoken_cue(verdict, passed=None, redo=False, marks=()):

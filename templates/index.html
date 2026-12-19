@@ -9,41 +9,66 @@
   <link rel="stylesheet" href="{{ static_url('style.css') }}">
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">Dicta</div>
-    <nav class="tabs">
-      <button class="tab active" data-view="home">今天</button>
-      <button class="tab" data-view="practice-bank">Practice</button>
-      <button class="tab" data-view="progress">进度</button>
-      <button class="tab" data-view="library" title="句子练习：跟读、回忆、互动表达、问题词，想练时自己来">句子库</button>
+  <!-- Navigation (docs/design/today-reference.png): a left sidebar with the four areas -->
+  <aside class="sidebar" aria-label="Dicta">
+    <div class="brand"><span class="brand-mark" aria-hidden="true">D</span><span class="brand-name">Dicta</span></div>
+    <p class="side-label">Learning space</p>
+    <nav class="side-nav">
+      <button class="tab active" data-view="home"><span class="nav-icon" aria-hidden="true">⌂</span>Today</button>
+      <button class="tab" data-view="path"><span class="nav-icon" aria-hidden="true">◈</span>Learning Path</button>
+      <button class="tab" data-view="practice-bank"><span class="nav-icon" aria-hidden="true">◎</span>Practice</button>
+      <button class="tab" data-view="progress"><span class="nav-icon" aria-hidden="true">↗</span>My Progress</button>
     </nav>
-    <details class="more-menu" id="more-menu">
-      <summary title="更多">⋯</summary>
-      <div class="more-list">
-        <button class="tab" data-view="check" title="哪里不对劲时：把标准音、播放、麦克风、识别、评分逐项测一遍">自检</button>
-      </div>
-    </details>
-    <span class="streak-chip" id="streak-chip" title="连续练习天数（每 7 天可以断一天）"></span>
+    <p class="side-label">Tools</p>
+    <nav class="side-nav side-tools">
+      <button class="tab" data-view="library" title="句子练习：跟读、回忆、互动表达、问题词，想练时自己来"><span class="nav-icon" aria-hidden="true">≡</span>Sentence library</button>
+      <button class="tab" data-view="check" title="哪里不对劲时：把标准音、播放、麦克风、识别、评分逐项测一遍"><span class="nav-icon" aria-hidden="true">✓</span>Self-check</button>
+    </nav>
     <span class="engine" id="engine" title=""></span>
-  </header>
+  </aside>
 
   <main>
-    <!-- Home: three ways in (docs/UNITS.md, sections 43 and 52) -->
+    <header class="main-head">
+      <p class="crumb"><span>My learning</span> / <b id="crumb-here">Today</b></p>
+      <span class="streak-chip" id="streak-chip" title="连续练习天数（每 7 天可以断一天）"></span>
+    </header>
+
+    <!-- Today (docs/UNITS.md, section 59): every number comes from saved records -->
     <section id="view-home" class="view">
-      <div class="hero" id="hero">
-        <p class="hero-kicker" id="hero-kicker">今天的练习</p>
-        <h1 class="hero-title" id="hero-title"></h1>
-        <p class="hero-plan" id="hero-plan"></p>
-        <p class="hero-usage" id="hero-usage" hidden></p>
-        <p class="hero-units" id="hero-units" hidden></p>
-        <div class="modes" id="modes">
-          <button class="mode" id="mode-quick" data-mode="quick"><b>快问快答</b><span>约 4 分钟</span><small id="mode-quick-what"></small></button>
-          <button class="mode" id="mode-answer" data-mode="answer"><b>完整回答</b><span>约 8 分钟</span><small id="mode-answer-what"></small></button>
-          <button class="mode primary" id="mode-both" data-mode="both"><b>两个都练</b><span>约 12–15 分钟</span><small>回车开始</small></button>
+      <p class="home-date" id="home-date"></p>
+      <h1 class="home-greeting" id="home-greeting"></h1>
+      <p class="home-tagline">A little practice today. A more confident interview tomorrow.</p>
+
+      <article class="journey">
+        <div class="journey-main">
+          <p class="pill-kicker">Your learning journey</p>
+          <h2 class="journey-title">ML Engineer Interview English</h2>
+          <p class="journey-sub">Build the English to explain what you know. Target: CEFR C1 in interviews.</p>
         </div>
-        <button class="btn start" id="btn-start" hidden>去句子库</button>
-        <p class="hero-hint" id="hero-hint"></p>
+        <div class="journey-level" id="journey-level"></div>
+        <div class="journey-bars" id="journey-bars"></div>
+        <button class="btn start journey-go" id="btn-continue">Continue learning →</button>
+      </article>
+
+      <div class="home-cards">
+        <article class="home-card" id="home-rec"></article>
+        <article class="home-card" id="home-improve"></article>
       </div>
+
+      <div class="section-head">
+        <h2>Your learning path</h2>
+        <button class="link-btn" id="btn-path-all">View all →</button>
+      </div>
+      <div class="topic-cards" id="home-topics"></div>
+      <p class="home-foot" id="home-foot"></p>
+    </section>
+
+    <!-- Learning Path: a light shell (courses come later, docs/PRODUCT-ARCHITECTURE.md) -->
+    <section id="view-path" class="view" hidden>
+      <p class="home-date">Learning Path</p>
+      <h1 class="home-greeting small">Five topics, two ways to answer</h1>
+      <p class="home-tagline">Each topic has quick questions (Part 1) and full answers (Part 2). A question counts as learned when it is answered well cold, twice, days apart. Courses will be added later.</p>
+      <div class="topic-cards wide" id="path-topics"></div>
     </section>
 
     <!-- Practice question bank: Topic × Practice Type -->
@@ -195,6 +220,7 @@
 
     <!-- Progress: how the questions are going (docs/UNITS.md, section 46) -->
     <section id="view-progress" class="view" hidden>
+      <article class="level-card" id="prog-level"></article>
       <div class="stats" id="stats"></div>
       <h2>快问快答</h2>
       <p class="hint" id="prog-quick"></p>
