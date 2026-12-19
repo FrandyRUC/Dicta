@@ -1,0 +1,250 @@
+# Listen & Repeat — Product Design
+
+**Status:** Approved product design; implementation not started  
+**Version:** 1.0  
+**Scope:** A sentence-by-sentence, audio-first listening and spoken-reproduction exercise inside Dicta.
+
+## 1. Product definition
+
+Listen & Repeat trains the learner to hear an English sentence and reproduce the original sentence as accurately as possible from memory.
+
+The learner hears one sentence without seeing its text, then records themselves repeating what they heard. After submission, Dicta compares the spoken response with the reference sentence and gives separate feedback on:
+
+- **Listening / reproduction accuracy:** which words were correctly heard and reproduced, omitted, substituted, or added.
+- **Pronunciation:** how clearly the learner produced the words they attempted.
+- **Uncertainty:** where speech recognition or alignment is not reliable enough to make a confident judgment.
+
+This is not a summarisation or free-speaking exercise. The task is to reproduce the sentence, not explain its meaning in different words.
+
+## 2. Product principles
+
+1. **Audio first; text stays hidden.** Do not show the reference sentence, translation, subtitles, vocabulary hints, or transcript before the first submission.
+2. **One sentence at a time.** Each exercise has a clear listen → repeat → evaluate loop.
+3. **Unlimited replay.** The learner may replay the sentence as often as needed. Record replay count and timing; do not penalise replay count.
+4. **Separate listening from pronunciation.** A recognition error is not automatically a listening failure. ASR may mis-transcribe an accent, connected speech, or an otherwise intelligible response.
+5. **First-attempt performance matters.** Preserve the result before coaching or repeated practice, so later improvement does not overwrite the baseline.
+6. **Feedback should be small and actionable.** Prioritise one or two important issues rather than overwhelming the learner with a long error list.
+
+## 3. Core interaction
+
+### Step 1 — Listen
+
+- Show the exercise/session title and sentence position (for example, “Sentence 3 of 8”).
+- Play the audio.
+- Provide a replay control and visible replay count.
+- Allow unlimited replay.
+- Keep all text-based clues hidden.
+- Record replay count, first-play time, last-play time, and time from first play to recording start.
+
+### Step 2 — Repeat
+
+- The learner records themselves reproducing the sentence.
+- Provide start/stop recording, playback of the learner's recording, and submit.
+- Do not reveal the reference text before submission.
+- Allow the learner to listen to their own recording before submitting.
+
+### Step 3 — Evaluate
+
+Use speech recognition and pronunciation assessment as complementary signals:
+
+1. Transcribe the learner's recording.
+2. Align the transcript against the reference sentence at word level.
+3. Identify likely correct words, substitutions, omissions, insertions, and uncertain regions.
+4. Run pronunciation assessment on the audio where supported.
+5. Combine the evidence to diagnose likely causes, without treating ASR output as ground truth.
+
+Potential diagnoses include:
+- unfamiliar vocabulary or a word not recognised in connected speech;
+- weak forms, linking, reductions, or stress patterns that made a phrase hard to hear;
+- a sound contrast that was heard or produced incorrectly;
+- a word the learner heard correctly but could not pronounce clearly;
+- ASR uncertainty or transcription failure.
+
+If ASR confidence is low or the transcript conflicts with pronunciation evidence, mark the region as uncertain and avoid a definitive listening-error judgment.
+
+### Step 4 — Reveal and coach
+
+Only after the first submission, reveal:
+
+- the original sentence;
+- a Chinese translation;
+- the learner's transcript;
+- a word-level comparison;
+- pronunciation feedback for the most important sound or word;
+- a short explanation of the likely listening difficulty, when evidence supports one.
+
+Suggested visual states:
+- **Correct:** reproduced word matches the reference.
+- **Substitution:** a different word was recognised.
+- **Omission:** a reference word appears to be missing.
+- **Insertion:** an extra word appears in the response.
+- **Uncertain:** ASR/alignment evidence is insufficient.
+
+Keep the feedback focused on one or two high-value corrections. Do not imply that every mismatch is necessarily a listening failure.
+
+### Step 5 — Practise again
+
+After the reveal, the learner can:
+- replay the original audio;
+- replay their own recording;
+- replay a difficult segment, if segment audio is available;
+- record another attempt.
+
+Keep all attempts. Clearly distinguish the first submitted attempt from coached retries.
+
+## 4. Metrics and scoring
+
+Do not collapse everything into one opaque score in the first version.
+
+| Metric | Meaning | Role |
+|---|---|---|
+| First-attempt word accuracy | Correctly reproduced reference words divided by reference words | Primary listening/reproduction metric |
+| Word coverage | Reference words attempted or matched, including substitutions where appropriate | Diagnostic |
+| Omission rate | Reference words not reproduced | Diagnostic |
+| Substitution rate | Replaced reference words | Diagnostic |
+| Insertion rate | Extra words in the response | Diagnostic |
+| Pronunciation assessment | Clarity/accuracy of attempted speech, using supported pronunciation signals | Separate pronunciation metric |
+| Replay count | Number of times the original audio was replayed before submission | Context, not a penalty |
+| Retry improvement | Change between first attempt and later attempts | Learning progress |
+
+Keep the first-attempt result immutable. Store retries separately.
+
+### Important distinction: first listen vs first submitted attempt
+
+These are different measurements and should not be conflated:
+
+- **First-listen accuracy:** performance after exactly one play, before any replay. This is the cleanest measure of immediate listening.
+- **First-submission accuracy:** performance on the first recording submitted, after however many replays the learner chose.
+
+Because replay is unlimited, first-submission accuracy alone does not tell us how much was understood on the first listen. For the MVP, record replay count and report first-submission accuracy; consider an optional one-play diagnostic later if it can be introduced without undermining the main practice experience.
+
+## 5. Difficulty and content
+
+Suggested sentence/audio duration levels:
+
+| Level | Audio duration | Focus |
+|---|---:|---|
+| 1 | 2–5 seconds | Clear, common phrases |
+| 2 | 5–10 seconds | Everyday connected speech |
+| 3 | 10–20 seconds | Longer clauses and natural phrasing |
+| 4 | 20–30 seconds | Dense technical or conversational sentences |
+| 5 | 30–60 seconds | Extended utterances |
+
+Start the MVP with Levels 1–3.
+
+Initial content themes:
+- Technical Meetings
+- ML & Recommendation Systems
+- ML System Design
+- Job Interviews
+- Everyday Canadian English
+
+Prefer natural North American English at realistic speaking speed. Include varied but intelligible speakers where practical.
+
+Each content item should include:
+- stable sentence ID;
+- topic and difficulty;
+- reference text;
+- audio asset or TTS configuration;
+- speaker/accent metadata where known;
+- Chinese translation;
+- optional post-submission vocabulary or connected-speech notes;
+- ordering/group/session metadata.
+
+## 6. Session design
+
+- A short session should take approximately 5–8 minutes.
+- A typical session contains 5–10 sentences.
+- Each sentence follows the same listen → repeat → evaluate → reveal loop.
+- Do not interrupt the learner with explanations before the attempt.
+- End with a concise summary of listening accuracy, pronunciation observations, and one recommended focus.
+
+## 7. Progress
+
+Track progress over time using trustworthy, attempt-level data:
+
+- first-submission word accuracy;
+- replay counts and their trend;
+- recurring omitted or substituted words;
+- recurring difficult sound patterns;
+- pronunciation trend;
+- improvement from first attempt to retry;
+- performance by topic and difficulty.
+
+The long-term signal of improvement is not merely a higher score after many replays. It is being able to reproduce natural-speed sentences accurately with fewer replays and less effort.
+
+## 8. Relationship to other Dicta exercises
+
+Keep the exercise types distinct:
+
+| Exercise | Learner's task | Primary skill |
+|---|---|---|
+| Listen & Repeat | Hear one sentence and reproduce the same sentence | Listening precision and spoken reproduction |
+| Shadowing | Speak along with or immediately after model audio, focusing on sound, rhythm, and intonation | Pronunciation, rhythm, fluency |
+| Listen & Retell | Listen to a passage and explain its meaning in the learner's own words | Listening comprehension and spontaneous speaking |
+| Interview Practice | Hear a question and formulate an answer | Interview communication |
+| Mock Interview | Sustain a multi-turn interview, including follow-up questions | Integrated interview performance |
+
+Listen & Repeat should be a distinct practice type. It should complement, not replace, existing interview practice, sentence resources, shadowing, or recall.
+
+## 9. Technical direction
+
+Inspect the current implementation before coding. Reuse existing speech infrastructure where it genuinely fits; do not create parallel services without a demonstrated need.
+
+Potential existing components to evaluate include:
+- `stt.py` for speech-to-text;
+- `pronounce.py` / existing pronunciation assessment integration;
+- `tts.py` for text-to-speech or audio generation;
+- `judge.py` for language-model feedback, if appropriate;
+- `db.py` for persistence;
+- existing recording and audio playback code in `static/` and `templates/`.
+
+Potential additions (subject to code inspection):
+- a dedicated Listen & Repeat frontend module;
+- a backend service/API for sentence delivery and attempt evaluation;
+- persistence for sentence metadata and listening attempts.
+
+Suggested logical data entities:
+
+**ListeningSentence**
+- `id`, `topic`, `difficulty`, `reference_text`, `translation`, `audio_url`, `speaker`, `created_at`
+
+**ListeningAttempt**
+- `id`, `user_id`, `sentence_id`, `attempt_number`, `replay_count`, `transcript`, `word_alignment`, `word_accuracy`, `pronunciation_result`, `recording_reference`, `asr_uncertainty`, `created_at`
+
+These are conceptual fields, not a mandate to add tables exactly as written. Follow the repository's existing persistence patterns and migration conventions.
+
+## 10. MVP acceptance criteria
+
+The first implementation is acceptable when:
+
+- [ ] A learner can start a Listen & Repeat session.
+- [ ] Sentences play one at a time.
+- [ ] Reference text and translation remain hidden before first submission.
+- [ ] Replay is unlimited and replay count is recorded accurately.
+- [ ] The learner can record, stop, listen to their recording, and submit.
+- [ ] The response is transcribed and compared with the reference at word level.
+- [ ] Pronunciation feedback is reported separately from listening/reproduction accuracy.
+- [ ] Uncertain ASR/alignment results are not automatically marked as learner errors.
+- [ ] The original sentence, translation, transcript, and comparison appear after submission.
+- [ ] The learner can retry, and attempts remain separately stored.
+- [ ] First attempt and retry results are distinguishable.
+- [ ] Existing Dicta practice flows continue to work.
+
+## 11. Out of scope for the MVP
+
+- Free-form retelling or passage summarisation.
+- Live conversational AI.
+- Complex adaptive curriculum.
+- Leaderboards, public content marketplace, or heavy gamification.
+- A complex single composite score.
+- Automatic claims about the cause of every recognition error.
+
+## 12. Product success signals
+
+The feature is useful if, over repeated practice, the learner:
+- recognises familiar written vocabulary more quickly from audio;
+- reproduces natural connected speech more accurately;
+- needs fewer replays for similar material;
+- makes fewer recurring omissions and substitutions;
+- improves listening precision without confusing it with accent or pronunciation perfection.
