@@ -544,7 +544,7 @@ function confetti() {
 
 function renderStreak(n) {
   const el = $("streak-chip");
-  el.textContent = n ? `🔥 连续 ${n} 天` : "🔥 今天开始";
+  el.textContent = n ? `🔥 ${n} day streak` : "🔥 Start a streak today";
   el.classList.toggle("lit", n > 0);
 }
 
@@ -613,42 +613,104 @@ function answerWhat(n) {
   return a ? `${ANSWER_KINDS[a.kind] || ""}${a.part === "retest" ? " · 复测" : ""}` : "";
 }
 
-/* Home (docs/UNITS.md, sections 43 and 52): quick questions, one full answer, or both. */
-function renderHome() {
-  const n = state.next;
-  const t = state.today;
-  if (!n) return;
-  const hasQuick = !!n.quick, hasAnswer = !!(n.answer || []).length;
-  $("modes").hidden = !hasQuick && !hasAnswer;
-  $("btn-start").hidden = hasQuick || hasAnswer;
-  $("mode-quick").disabled = !hasQuick;
-  $("mode-answer").disabled = !hasAnswer;
-  $("mode-both").disabled = !hasQuick || !hasAnswer;
-  $("mode-both").hidden = !hasQuick || !hasAnswer;
-  $("mode-quick-what").textContent = hasQuick ? quickWhat(n) : "都练完了";
-  $("mode-answer-what").textContent = hasAnswer ? answerWhat(n) : "都练完了";
-  if (hasQuick || hasAnswer) {
-    $("hero-kicker").textContent = n.done ? "今天已经练过 ✓ 想多练就再来" : "今天的练习";
-    $("hero-title").textContent = "练什么？";
-    $("hero-plan").textContent = "";
-    $("hero-hint").hidden = false;
-    $("hero-hint").textContent = "题目只放声音，听完马上用英文答；答完看反馈，修一修，再答一遍";
-  } else {
-    $("hero-kicker").textContent = n.done ? "今天练过了 ✓" : "今天的练习";
-    $("hero-title").textContent = "题库练完了";
-    $("hero-plan").textContent = "到期的复测会自己回来。现在可以去句子库练句子，或者往题库里加题。";
-    $("btn-start").dataset.action = "library";
-    $("hero-hint").hidden = true;
+/* Today (docs/UNITS.md, section 59; layout: docs/design/today-reference.png). Every number
+   on it comes from /api/home, which reads saved records only. */
+const HOME_KIND = { behavioural: "Behavioural", design: "System design", card: "Design walkthrough" };
+
+function greeting(d = new Date()) {
+  const h = d.getHours();
+  return h < 5 ? "Good evening." : h < 12 ? "Good morning." : h < 18 ? "Good afternoon." : "Good evening.";
+}
+
+function levelHtml(L) {
+  if (!L.ready) {
+    const left = Math.max(0, L.needed - L.answers);
+    return `<p class="level-big muted">—</p><p class="level-name">Estimating your level</p>` +
+      `<p class="level-note">${left} more full answer${left === 1 ? "" : "s"} needed</p>`;
   }
-  const line = [];
-  const qp = n.quick_progress, ap = n.answer_progress;
-  if (qp && qp.total) line.push(`快问快答 学会 ${qp.learned} / 练过 ${qp.started} / 共 ${qp.total} 组`);
-  if (ap && ap.total) line.push(`完整回答 学会 ${ap.learned} / 练过 ${ap.started} / 共 ${ap.total} 道`);
-  $("hero-units").hidden = !line.length;
-  $("hero-units").textContent = line.join(" · ");
-  const u = (t && t.usage) || {};
-  $("hero-usage").hidden = !u.active_s;
-  $("hero-usage").textContent = `今天已经练了 ${fmtDuration(u.active_s)}，其中开口 ${fmtDuration(u.speech_s)}`;
+  return `<p class="level-big">Level ${L.level}</p><p class="level-name">${escapeHtml(L.level_name)}</p>`;
+}
+
+function barRow(label, value, pct, marker) {
+  const mark = marker !== undefined ? `<i class="bar-marker" style="left:${marker}%" title="C1"></i>` : "";
+  return `<div class="jbar"><div class="jbar-head"><span>${label}</span><b>${value}</b></div>` +
+    `<div class="jbar-track"><i style="width:${Math.max(0, Math.min(100, pct))}%"></i>${mark}</div></div>`;
+}
+
+function topicCard(t) {
+  const state = t.learned ? `${t.learned} learned` : t.started ? `${t.started} practised` : "Not started";
+  const due = t.due ? ` · ${t.due} due for retest` : "";
+  const what = [t.quick ? `${t.quick} quick group${t.quick > 1 ? "s" : ""}` : "", t.full ? `${t.full} full answer${t.full > 1 ? "s" : ""}` : ""]
+    .filter(Boolean).join(" · ") || "No questions yet";
+  return `<button class="topic-card" data-topic="${escapeHtml(t.topic)}" ${t.total ? "" : "disabled"}>
+      <span class="topic-name">${escapeHtml(t.topic)}</span>
+      <span class="topic-what">${what}</span>
+      <span class="topic-state">${t.total ? state + due : "Questions to be added"}</span>
+      <span class="topic-track"><i style="width:${t.total ? Math.round(100 * t.learned / t.total) : 0}%"></i></span>
+    </button>`;
+}
+
+async function renderHome() {
+  let h;
+  try { h = await api("/api/home"); } catch (e) { toast(e.message); return; }
+  state.home = h;
+  renderStreak(h.streak);
+  const now = new Date();
+  $("home-date").textContent = now.toLocaleDateString("en-CA", { weekday: "long", month: "long", day: "numeric" });
+  $("home-greeting").textContent = greeting(now);
+
+  const L = h.level;
+  $("journey-level").innerHTML = levelHtml(L);
+  const bars = [];
+  if (L.ready) {
+    bars.push(barRow(`Estimated speaking score <small>· C1 starts at ${L.target_score}</small>`,
+      `${L.score}${L.to_target ? ` · ${L.to_target} to C1` : " · C1 ✓"}`, L.score, L.target_score));
+  }
+  bars.push(barRow(`Question bank learned <small>· answered well cold, twice, days apart</small>`,
+    `${h.bank.learned} / ${h.bank.total} · ${h.bank.pct}%`, h.bank.pct));
+  $("journey-bars").innerHTML = bars.join("") + `<p class="jnote">${L.ready
+    ? `Based on your last ${L.based_on} full answers, rated against CEFR descriptors for fluency, coherence, vocabulary and grammar. Pronunciation is not included yet.`
+    : "Your level is estimated from full answers (Part 2), rated against CEFR descriptors. It appears after 3 answers."}</p>`;
+  const canGo = !!(h.recommendation || h.quick);
+  $("btn-continue").disabled = !canGo;
+  $("btn-continue").textContent = canGo ? "Continue learning →" : "All caught up";
+
+  const r = h.recommendation;
+  $("home-rec").innerHTML = r ? `<p class="card-kicker">Today's recommendation</p>
+      <h3>${escapeHtml(r.topic || HOME_KIND[r.kind] || "")} · Full answer${r.part === "retest" ? " · retest" : ""}</h3>
+      <p class="card-text">${r.part === "retest"
+        ? "A retest: this question is back. Answer it cold, without notes, and see if last time's fixes stuck."
+        : "A new question. Listen to it (the text stays hidden), answer aloud for one to two minutes, then fix one thing and try again."}</p>
+      <div class="card-actions"><button class="btn" id="btn-rec-start">Start ${r.minutes}-min practice</button>
+      ${h.quick ? `<button class="link-btn" id="btn-rec-quick">or ${h.quick.minutes} min of quick questions · ${escapeHtml(h.quick.title)}${h.quick.part === "retest" ? " (retest)" : ""}</button>` : ""}</div>`
+    : `<p class="card-kicker">Today's recommendation</p><h3>Nothing due right now</h3>
+      <p class="card-text">${h.quick ? "Full answers are all caught up. You can do a quick-question group." : "Retests come back on their own when they are due. The sentence library is open any time."}</p>
+      ${h.quick ? `<div class="card-actions"><button class="btn" id="btn-rec-quick">Start ${h.quick.minutes}-min quick questions</button></div>` : ""}`;
+
+  const imp = h.improvement;
+  $("home-improve").innerHTML = imp ? `<p class="card-kicker">Your recent improvement</p>
+      <h3>Fixes that stuck</h3>
+      <p class="big-number">${imp.fixed} / ${imp.of} <small>marked points said right in retests</small></p>
+      <p class="card-text">From your last ${imp.retests} retest${imp.retests > 1 ? "s" : ""}: what was marked before, said correctly when the question came back days later.</p>`
+    : `<p class="card-kicker">Your recent improvement</p><h3>No retests yet</h3>
+      <p class="card-text">Three days after you practise a question, it comes back. This card will show whether the fixes stuck — measured, not guessed.</p>`;
+
+  $("home-topics").innerHTML = h.topics.map(topicCard).join("");
+  $("home-foot").textContent = h.last_practice
+    ? `Last practice: ${new Date(h.last_practice).toLocaleDateString("en-CA", { month: "short", day: "numeric" })}${h.done ? " · today counts ✓" : ""}` : "";
+}
+
+/* Learning Path: the topics with their real counts; a topic opens the Practice library on it. */
+async function renderPath() {
+  let h = state.home;
+  try { h = await api("/api/home"); state.home = h; } catch (e) { if (!h) { toast(e.message); return; } }
+  $("path-topics").innerHTML = h.topics.map(topicCard).join("");
+}
+
+function openTopic(topic) {
+  switchView("practice-bank");
+  const sel = $("practice-topic");
+  if (sel) { sel.value = topic; sel.dispatchEvent(new Event("change")); }
 }
 
 /* ---------- today's practice (docs/UNITS.md, sections 43 and 52) ----------
@@ -2643,9 +2705,37 @@ function renderSummary(s, sum) {
 
 const KIND_ORDER = ["behavioural", "design", "card"];
 
+/* The CEFR estimate in detail (docs/UNITS.md, section 59): the four dimensions and the
+   recent answers it comes from. */
+function renderLevelCard(L) {
+  const el = $("prog-level");
+  if (!L) { el.hidden = true; return; }
+  el.hidden = false;
+  if (!L.ready) {
+    el.innerHTML = `<p class="card-kicker">Speaking level (CEFR estimate)</p><h3>Still estimating</h3>
+      <p class="card-text">Answer ${Math.max(0, L.needed - L.answers)} more full question${L.needed - L.answers === 1 ? "" : "s"} (Part 2) and your estimate appears here: four scores from 0 to 100 on CEFR descriptors, and where you stand against the C1 target (${L.target_score}).</p>`;
+    return;
+  }
+  const dims = Object.entries(L.dimensions).map(([k, v]) => `<div class="dim">
+      <div class="jbar-head"><span>${escapeHtml(L.dimension_names[k] || k)}</span><b>${v} · ${bandOf(L, v)}</b></div>
+      <div class="jbar-track"><i style="width:${v}%"></i><i class="bar-marker" style="left:${L.target_score}%"></i></div></div>`).join("");
+  const hist = L.history.slice(-10).map((x) => `<span class="hist-dot" title="${escapeHtml(x.day || "")} · ${escapeHtml(x.ref || "")}" style="height:${Math.max(6, x.score)}%"></span>`).join("");
+  el.innerHTML = `<div class="level-top"><div><p class="card-kicker">Speaking level (CEFR estimate)</p>
+      <h3>Level ${L.level} <small>${escapeHtml(L.level_name)} · score ${L.score}${L.to_target ? ` · ${L.to_target} to C1` : " · C1 ✓"}</small></h3></div>
+      <div class="hist" title="Your last answers, oldest to newest">${hist}</div></div>
+    <div class="dims">${dims}</div>
+    <p class="jnote">Average of your last ${L.based_on} full answers (first try, no hint), each rated by the AI judge against CEFR spoken-production descriptors. An estimate, not a certificate. Pronunciation is not included yet.</p>`;
+}
+
+function bandOf(L, v) {
+  const b = L.bands.find((x) => v >= x.from);
+  return b ? b.level : "";
+}
+
 async function renderProgress() {
   await flushActivity();
   renderAssessEntry();
+  api("/api/home").then((h) => renderLevelCard(h.level)).catch(() => renderLevelCard(null));
   const p = await api("/api/answer-progress");
   renderStreak(p.streak);
   const learned = Object.values(p.answer).reduce((x, k) => x + k.learned, 0);
@@ -2909,10 +2999,12 @@ function switchView(name) {
   for (const t of document.querySelectorAll(".tab"))
     t.classList.toggle("active", t.dataset.view === name || (name === "assess" && t.dataset.view === "progress") ||
       (fromLibrary && t.dataset.view === "library") ||
-      (!fromLibrary && !["progress", "check", "assess", "library", "practice-bank"].includes(name) && t.dataset.view === "home"));
-  const menu = $("more-menu");
-  if (menu) menu.open = false;
-  for (const v of ["home", "practice-bank", "practice", "summary", "progress", "library", "check", "assess", "talk", "answer"]) $("view-" + v).hidden = v !== name;
+      (!fromLibrary && !["progress", "check", "assess", "library", "practice-bank", "path"].includes(name) && t.dataset.view === "home"));
+  const crumb = { home: "Today", path: "Learning Path", "practice-bank": "Practice", progress: "My Progress", assess: "My Progress",
+    library: "Sentence library", check: "Self-check", answer: "Practice session", talk: "Practice session", practice: "Sentence practice", summary: "Summary" };
+  $("crumb-here").textContent = crumb[name] || "";
+  document.body.classList.toggle("in-session", ["answer", "talk", "practice"].includes(name));
+  for (const v of ["home", "path", "practice-bank", "practice", "summary", "progress", "library", "check", "assess", "talk", "answer"]) $("view-" + v).hidden = v !== name;
   if (name !== "assess" && typeof cancelAssessAnswer === "function") cancelAssessAnswer();
   if (name !== "talk" && typeof cancelTalk === "function") cancelTalk();
   if (name !== "answer" && typeof cancelAnswer === "function") cancelAnswer();
@@ -2920,7 +3012,8 @@ function switchView(name) {
   if (name === "progress") renderProgress().catch((e) => toast(e.message));
   if (name === "practice-bank" && typeof loadPracticeBank === "function") loadPracticeBank().catch((e) => toast(e.message));
   if (name === "library") renderLibrary().catch((e) => toast(e.message));
-  if (name === "home") loadToday().then(renderHome).catch((e) => toast(e.message));
+  if (name === "home") { renderHome(); loadToday().catch(() => {}); }
+  if (name === "path") renderPath();
   reloadIfSafe();
 }
 
@@ -2943,11 +3036,18 @@ function wire() {
     }
     switchView(t.dataset.view);
   });
-  $("btn-start").addEventListener("click", () => switchView("library"));
-  $("modes").addEventListener("click", (e) => {
-    const b = e.target.closest(".mode");
-    if (b && !b.disabled) startDaily(b.dataset.mode);
+  $("btn-continue").addEventListener("click", () => startDaily("both"));
+  $("home-rec").addEventListener("click", (e) => {
+    if (e.target.closest("#btn-rec-start")) startDaily("answer");
+    else if (e.target.closest("#btn-rec-quick")) startDaily("quick");
   });
+  $("btn-path-all").addEventListener("click", () => switchView("path"));
+  for (const id of ["home-topics", "path-topics"]) {
+    $(id).addEventListener("click", (e) => {
+      const b = e.target.closest(".topic-card");
+      if (b && !b.disabled) openTopic(b.dataset.topic);
+    });
+  }
   $("btn-lib-shadow").addEventListener("click", startShadow);
   $("btn-lib-recall").addEventListener("click", startUnits);
   for (const id of ["progress-map"]) {
@@ -3044,12 +3144,7 @@ function wire() {
     if (state.view === "home") {
       if (k === "enter") {
         e.preventDefault();
-        if ($("modes").hidden) $("btn-start").click();
-        else {
-          // Enter: both, or the one there is
-          const b = ["mode-both", "mode-answer", "mode-quick"].map($).find((x) => !x.disabled && !x.hidden);
-          if (b) b.click();
-        }
+        if (!$("btn-continue").disabled) $("btn-continue").click();
       }
       return;
     }
