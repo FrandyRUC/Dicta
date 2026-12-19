@@ -30,7 +30,8 @@ DESIGN = """# System design questions
 
 def test_parse_questions():
     bq, problems = parse_behavioural("intro\n- bq-01 Tell me about yourself.\n- bq-01 Again.\n- bad id! Nope\n")
-    assert bq == [{"id": "bq-01", "kind": "behavioural", "text": "Tell me about yourself.", "points": []}]
+    assert bq == [{"id": "bq-01", "kind": "behavioural", "practice_type": "Part 2 Full Answer",
+                   "topic": "Behavioural", "text": "Tell me about yourself.", "points": []}]
     assert len(problems) == 1
     design, problems = parse_design(DESIGN)
     assert [q["id"] for q in design] == ["q-s1"] and len(design[0]["points"]) == 3
