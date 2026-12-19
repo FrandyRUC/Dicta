@@ -204,11 +204,12 @@ class Judge:
         out["model"] = model
         return out
 
-    def judge_quick(self, question, said, marks=()):
+    def judge_quick(self, question, said, marks=(), metrics=None):
         if not self.enabled:
             raise self._missing()
         model = self.text_model
-        prompt = ("QUESTION: " + question["text"] + "\nMARKS:\n" + _marks_text(marks) + "\nSAID: " + said)
+        prompt = ("QUESTION: " + question["text"] + "\nMARKS:\n" + _marks_text(marks) + "\n"
+                  + _speech_lines(said, metrics) + "SAID: " + said)
         reply = self.call(prompt, self.key, model, tier=None, timeout=30,
                           instructions=QUICK_INSTRUCTIONS)
         out = parse_answer_reply(reply, 0, len(marks))
@@ -295,6 +296,13 @@ def parse_talk_reply(text, n_points):
 
 # ---------- level 4: one full answer, as a single-question loop (docs/UNITS.md, sections 21, 30, 31) ----------
 
+CEFR_SPEC = """his spoken English in this answer rated on the CEFR (Common European Framework of Reference) spoken-production descriptors, four integers from 0 to 100:
+   {"fluency": how smoothly he keeps going: few false starts, restarts and word searches (use RATE, LONG_PAUSES and REACTION when given),
+    "coherence": whether the answer is organised and the ideas are linked so a listener can follow it,
+    "vocabulary": range and precision of words and collocations for technical interview talk,
+    "grammar": grammatical control: errors, and whether they get in the way of meaning}
+   Scale: 0–39 A2 or below, 40–59 B1, 60–74 B2, 75–89 C1, 90–100 C2. Rate what this answer shows, not what he might do elsewhere. Be calibrated, not generous: C1 means a listener at a technology company would find it fluent and precise with only occasional slips."""
+
 ANSWER_INSTRUCTIONS = """You help a Chinese machine learning engineer practise spoken English for technical job interviews.
 He heard one interview question and answered it out loud in English, for one to two minutes.
 English is what he is practising; his technical knowledge is not being tested.
@@ -325,12 +333,7 @@ Reply with one JSON object only, no code fences:
                  "why": a short note in Simplified Chinese}
    [] when nothing is worth changing.
  "fixed": one true/false per MARK, in order: true when, in SAID, he now gets across what BETTER says, clearly and correctly (other words are fine), or no longer makes that mistake; false when he makes the same mistake again or leaves the idea out. [] when there are no MARKS,
- "cefr": his spoken English in this answer rated on the CEFR (Common European Framework of Reference) spoken-production descriptors, four integers from 0 to 100:
-   {"fluency": how smoothly he keeps going: few false starts, restarts and word searches (use RATE and LONG_PAUSES when given),
-    "coherence": whether the answer is organised and the ideas are linked so a listener can follow it,
-    "vocabulary": range and precision of words and collocations for technical interview talk,
-    "grammar": grammatical control: errors, and whether they get in the way of meaning}
-   Scale: 0–39 A2 or below, 40–59 B1, 60–74 B2, 75–89 C1, 90–100 C2. Rate what this answer shows, not what he might do elsewhere. Be calibrated, not generous: C1 means a listener at a technology company would find it fluent and precise with only occasional slips.}
+ "cefr": """ + CEFR_SPEC + """}
 
 A transcript cannot show punctuation, capital letters or hesitation: never judge those, and ignore filler words like um unless there are so many they get in the way.
 Do not mark down spelling variants of technical terms or numbers written as digits.
@@ -353,8 +356,11 @@ A transcript cannot show punctuation, capital letters or hesitation: never judge
 
 QUICK_INSTRUCTIONS = """You evaluate one short answer to a natural spoken technical interview question.
 The answer should address the question in one or two sentences. Judge only whether it answers the question, not detailed technical correctness. Give at most two useful English corrections, keeping the speaker's wording and meaning. If the answer is off target, content_ok must be false. Return JSON only:
-{"content_ok":true,"content_note":"one short Chinese sentence","overall":"one short Chinese sentence","corrected":"the full corrected answer","suggestions":[{"said":"exact words","better":"minimal correction","why":"简短中文说明"}],"fixed":[]}
-If MARKS are present, include one true/false in fixed for each mark. Any English you write must be correct. Never invent facts."""
+{"content_ok":true,"content_note":"one short Chinese sentence","overall":"one short Chinese sentence","corrected":"the full corrected answer","suggestions":[{"said":"exact words","better":"minimal correction","why":"简短中文说明"}],"fixed":[],"cefr":{"fluency":0,"coherence":0,"vocabulary":0,"grammar":0}}
+If MARKS are present, include one true/false in fixed for each mark. Any English you write must be correct. Never invent facts.
+"cefr" is """ + CEFR_SPEC + """
+A short answer is what was asked for: do not mark it down for being short. REACTION is how many seconds he took to start speaking after the question ended; a quick, relevant start is a sign of fluency.
+A transcript cannot show punctuation, capital letters or hesitation: never judge those."""
 
 
 def _marks_text(marks):
@@ -372,15 +378,23 @@ def _question_line(question):
     return question["kind"], question["text"]
 
 
+def _speech_lines(said, metrics):
+    """What the page measured, for the fluency rating: rate, long pauses, time to the first word."""
+    m = metrics or {}
+    out = ""
+    if m.get("speech_s") and said:
+        out += f"RATE: {round(len(said.split()) / (m['speech_s'] / 60))} words per minute of speaking\n"
+    if m.get("long_pauses") is not None:
+        out += f"LONG_PAUSES: {m['long_pauses']} pauses of 2 seconds or more\n"
+    if m.get("reaction_s") is not None:
+        out += f"REACTION: {m['reaction_s']:.1f} seconds before he started speaking\n"
+    return out
+
+
 def answer_prompt(question, marks, said, metrics=None):
     points = "\n".join(f"{n}. {p}" for n, p in enumerate(question.get("points") or [], 1)) or "(none)"
     kind, text = _question_line(question)
-    speech = ""
-    m = metrics or {}
-    if m.get("speech_s") and said:
-        speech += f"RATE: {round(len(said.split()) / (m['speech_s'] / 60))} words per minute of speaking\n"
-    if m.get("long_pauses") is not None:
-        speech += f"LONG_PAUSES: {m['long_pauses']} pauses of 2 seconds or more\n"
+    speech = _speech_lines(said, metrics)
     return (f"KIND: {kind}\nQUESTION: {text}\nPOINTS:\n{points}\n"
             f"MARKS:\n{_marks_text(marks)}\n{speech}SAID: {said}")
 

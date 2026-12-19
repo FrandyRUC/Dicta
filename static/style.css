@@ -750,3 +750,26 @@ body.in-session main > section { max-width: 860px; margin: 0 auto; }
 @media (max-width: 720px) { .dims { grid-template-columns: 1fr; } .level-top { flex-direction: column; align-items: flex-start; } }
 .level-card .dims { margin-bottom: 16px; }
 .level-card .dim .jbar-track { margin-bottom: 4px; }
+
+/* Part 1 group score and the score chart (docs/UNITS.md, section 61) */
+.quick-score { display: flex; gap: 18px; align-items: center; background: var(--accent-soft); border-radius: 14px; padding: 14px 18px; margin: 0 0 14px; }
+.quick-score-main { display: flex; align-items: baseline; gap: 6px; }
+.quick-score-main b { font-size: 40px; font-weight: 750; letter-spacing: -.02em; color: var(--accent); font-variant-numeric: tabular-nums; }
+.quick-score-main span { font-size: 15px; color: var(--accent); font-weight: 600; }
+.quick-score-side p { margin: 0; font-size: 14px; color: var(--ink); }
+.quick-score-side .quick-dims { margin-top: 4px; color: var(--muted); font-size: 13px; }
+.part-pills { display: flex; gap: 10px; flex-wrap: wrap; margin: -4px 0 12px; }
+.part-pill { font-size: 13px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; }
+.part-pill b { color: var(--ink); }
+.score-chart { margin: 4px 0 16px; }
+.score-chart svg { width: 100%; height: auto; display: block; }
+.score-chart line.band { stroke: #e6e8e3; stroke-width: 1; }
+.score-chart line.target { stroke: var(--ink); stroke-width: 1; stroke-dasharray: 4 4; }
+.score-chart text { font-size: 11px; fill: var(--muted); }
+.score-chart path.trend { fill: none; stroke: var(--accent); stroke-width: 2; }
+.score-chart circle.full { fill: var(--accent); }
+.score-chart circle.quick { fill: #fff; stroke: var(--accent); stroke-width: 2; }
+.score-chart figcaption { font-size: 12px; color: var(--muted); display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.key-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; border: 2px solid var(--accent); margin-left: 8px; }
+.key-dot.full { background: var(--accent); }
+.key-line { width: 16px; height: 2px; background: var(--accent); display: inline-block; margin-left: 8px; }
