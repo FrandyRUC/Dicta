@@ -206,7 +206,7 @@ def api_items():
         tts=speaker.provider,
         tts_version=speaker.version,
         translation=translator.enabled,
-        stt="openai" if transcriber.enabled else "browser",
+        stt=transcriber.provider or "browser",
         pass_score=Config.PASS_SCORE,
         stages=STAGES,
     )
@@ -442,7 +442,7 @@ def api_repair_judge():
     if not said:
         return jsonify(error="nothing said"), 400
     if not judge.enabled:
-        return jsonify(error="没有配置 OpenAI，没法判断"), 404
+        return jsonify(error="没有配置判断模型（ANTHROPIC_API_KEY 或 OPENAI_API_KEY），没法判断"), 404
     try:
         out = judge.judge(target, chinese, [], said)
     except JudgeError as exc:
@@ -974,7 +974,7 @@ def api_answer_attempt():
     elif not transcript:
         error = error or "没有转写"
     else:
-        error = "没有配置 OpenAI，没法判断"
+        error = "没有配置判断模型（ANTHROPIC_API_KEY 或 OPENAI_API_KEY），没法判断"
     min_speech_s = TALK_MIN_SPEECH_S if kind == "talk" else (0 if kind == "quick" else ANSWER_MIN_SPEECH_S)
     store.add_answer(
         kind=kind, ref=item["id"], try_no=try_no, hint=hint, **metrics, **extra, words=words,
@@ -1138,8 +1138,10 @@ def api_selfcheck():
         tts.update(voice=c.AZURE_TTS_VOICE)
     return jsonify(
         tts=tts,
-        stt={"provider": "openai" if transcriber.enabled else None,
-             "model": c.OPENAI_STT_MODEL if transcriber.enabled else None},
+        stt={"provider": transcriber.provider,
+             "model": {"openai": c.OPENAI_STT_MODEL, "azure": "fast transcription"}.get(transcriber.provider)},
+        judge={"provider": judge.provider if judge.enabled else None,
+               "model": judge.text_model if judge.enabled else None},
         azure={"enabled": azure_enabled(), "region": c.AZURE_SPEECH_REGION or None},
         translation=translator.enabled,
         sample={"sentence": sentence, "word": word},

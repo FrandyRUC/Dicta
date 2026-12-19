@@ -152,6 +152,11 @@ function pickVoice() {
   return voices.find((v) => v.lang === "en-US") || voices[0];
 }
 
+/* Recordings can be transcribed on the server (OpenAI or Azure). */
+function serverStt() {
+  return !!state.stt && state.stt !== "browser";
+}
+
 function ttsUrl(text) {
   return "/api/tts?text=" + encodeURIComponent(text) + "&v=" + (state.ttsVersion || "0");
 }
@@ -1343,7 +1348,7 @@ function renderReps(item) {
   const s = state.session;
   const passed = s && s.passed.has(item.id);
   $("reps").innerHTML = (passed ? `<span class="passed">过 ✓</span>` : `说对一次就过 · 最多 ${WORD_TRIES} 次`) +
-    (isTechnical(item.word) && state.stt !== "openai" ? `<small class="tech-note">这类术语浏览器拼不出来，听到你说了就算对；读得准不准请对照标准音自己听</small>` : "");
+    (isTechnical(item.word) && !serverStt() ? `<small class="tech-note">这类术语浏览器拼不出来，听到你说了就算对；读得准不准请对照标准音自己听</small>` : "");
 }
 
 function renderZh() {
@@ -1581,7 +1586,7 @@ async function startRecording() {
   // what is being said: in recall the card (a short piece), else the sentence
   rec.target = rec.recall ? state.recall.text : item.example;
   // recall with OpenAI: transcribe in pieces while speaking, so the text is ready soon after the end
-  if (rec.recall && state.stt === "openai") {
+  if (rec.recall && serverStt()) {
     rec.chunked = true;
     rec.pcm = [];
     rec.pieceTexts = [];
@@ -1620,7 +1625,7 @@ async function startRecording() {
       try { r.start(); rec.recognition = r; } catch { rec.recognition = null; }
       // With OpenAI scoring the recording itself is what counts: start at once.
       // Waiting here (up to 1.5 s) made people speak before recording began.
-      if (rec.recognition && state.stt !== "openai") await Promise.race([listening, sleep(1500)]);
+      if (rec.recognition && !serverStt()) await Promise.race([listening, sleep(1500)]);
     }
   }
 
@@ -1757,7 +1762,7 @@ async function stopRecording() {
     const quiet = rec.lastVoice ? Math.max(0, stoppedAt - rec.lastVoice - 300) : 0;
     if (rec.segmenter.speechMs() > 150 || !rec.pieces) sendPiece(rec, quiet);
     rec.textPromise = joinPieceTexts(rec, blob);
-  } else if (state.stt === "openai" && (state.engine === "browser" || rec.recall) && !rec.noSpeech && blob.size) {
+  } else if (serverStt() && (state.engine === "browser" || rec.recall) && !rec.noSpeech && blob.size) {
     rec.sttPromise = transcribe(blob, rec.item.example);   // only its technical terms are passed on
   }
 
@@ -3203,9 +3208,9 @@ async function init() {
     eng.textContent = "Azure 发音评估";
     eng.title = "Azure 发音评估：音素级准确度、流利度、完整度、语调节奏（韵律）";
   } else {
-    eng.textContent = state.stt === "openai" ? "OpenAI 识别评分" : "简易评分";
-    eng.title = state.stt === "openai"
-      ? "录音交给 OpenAI 识别成文字，再看每个词有没有说到；识别不了时退回浏览器识别"
+    eng.textContent = serverStt() ? `${state.stt === "azure" ? "Azure" : "OpenAI"} 识别评分` : "简易评分";
+    eng.title = serverStt()
+      ? "录音交给服务器识别成文字，再看每个词有没有说到；识别不了时退回浏览器识别"
       : "没有配置 OpenAI 或 Azure：用浏览器语音识别判断每个词有没有被听懂，还不评语调";
   }
   const voiceNames = { azure: "Azure 自然语音", openai: "OpenAI 自然语音" };

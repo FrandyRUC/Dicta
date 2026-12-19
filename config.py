@@ -60,8 +60,9 @@ class Config:
     # silent or near-silent clips for some words. tts-1-hd is announced to shut
     # down on 2027-01-06; after that the words fall back to OPENAI_TTS_MODEL.
     OPENAI_TTS_WORD_MODEL = os.environ.get("OPENAI_TTS_WORD_MODEL", "tts-1-hd")
-    # Speech to text for scoring: "auto" uses OpenAI when OPENAI_API_KEY is set,
-    # "browser" keeps the browser's own recogniser only.
+    # Speech to text for scoring: auto | openai | azure | browser. "auto" uses OpenAI when
+    # OPENAI_API_KEY is set, else Azure when AZURE_SPEECH_KEY is set; "browser" keeps the
+    # browser's own recogniser only.
     STT_PROVIDER = os.environ.get("STT_PROVIDER", "auto").lower()
     OPENAI_STT_MODEL = os.environ.get("OPENAI_STT_MODEL", "gpt-transcribe")
     # Chinese translation of each example sentence (made once, then kept in the database).
@@ -71,6 +72,13 @@ class Config:
     # text model on the standard tier is used instead (see judge.Judge).
     OPENAI_JUDGE_MODEL = os.environ.get("OPENAI_JUDGE_MODEL", "gpt-6-astra")
     OPENAI_JUDGE_TIER = os.environ.get("OPENAI_JUDGE_TIER", "ultrafast")
+    # Who judges answers and translates: auto | openai | anthropic. "auto" uses Claude when
+    # ANTHROPIC_API_KEY is set, else OpenAI.
+    JUDGE_PROVIDER = os.environ.get("JUDGE_PROVIDER", "auto").lower()
+    ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
+    # quick replies (recall, Part 1, repair, translation) and long ones (Part 2 answers, cards)
+    ANTHROPIC_FAST_MODEL = os.environ.get("ANTHROPIC_FAST_MODEL", "claude-haiku-5-5")
+    ANTHROPIC_TEXT_MODEL = os.environ.get("ANTHROPIC_TEXT_MODEL", "claude-sonnet-5-5")
     # auto | azure | openai | browser
     TTS_PROVIDER = os.environ.get("TTS_PROVIDER", "auto")
     # A recording at or above this score passes. Passing on one day = stage 1

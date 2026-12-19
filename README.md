@@ -102,7 +102,10 @@ AZURE_SPEECH_REGION=westus2
 | `OPENAI_API_KEY` | empty | OpenAI text-to-speech (used when Azure is not set) and sentence translation |
 | `OPENAI_TTS_MODEL` / `OPENAI_TTS_VOICE` | `gpt-4o-mini-tts` / `alloy` | OpenAI model and voice |
 | `OPENAI_TTS_WORD_MODEL` | `tts-1-hd` | Model for single words, which it reads clearly on their own. Announced to shut down 2027-01-06; words then fall back to `OPENAI_TTS_MODEL` |
-| `STT_PROVIDER` | `auto` | `auto` scores from OpenAI speech-to-text when `OPENAI_API_KEY` is set; `browser` keeps the browser's recogniser only |
+| `STT_PROVIDER` | `auto` | Speech to text: `openai`, `azure` (uses the Azure Speech key), or `browser`; `auto` = OpenAI when its key is set, else Azure |
+| `JUDGE_PROVIDER` | `auto` | Who judges answers and translates: `anthropic` (Claude) or `openai`; `auto` = Claude when `ANTHROPIC_API_KEY` is set |
+| `ANTHROPIC_API_KEY` | empty | Claude API key, for judging and translation |
+| `ANTHROPIC_FAST_MODEL` / `ANTHROPIC_TEXT_MODEL` | `claude-haiku-5-5` / `claude-sonnet-5-5` | Quick judgments and translation / Part 2 answers and cards |
 | `OPENAI_STT_MODEL` | `gpt-transcribe` | Speech-to-text model used for scoring |
 | `OPENAI_TEXT_MODEL` | `gpt-6-luna` | Translates each example sentence into Chinese, once (Responses API) |
 | `OPENAI_JUDGE_MODEL` | `gpt-6-astra` | Judges a recall answer: meaning score, corrected version, tips (docs/UNITS.md) |
