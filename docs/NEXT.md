@@ -5,6 +5,7 @@
 Before implementing new UI, read `docs/AI-IMPLEMENTATION-PROMPT.md` and `docs/DESIGN-HANDOFF.md`. The visual references are `docs/design/product-overview.svg` and `docs/design/practice-loop.svg`. These define the approved visual language and voice-first interaction target; they do not replace the exercise mechanics in `UNITS.md`.
 
 
+
 Handoff note (updated 2026-12-17, evening). Read this first, then `docs/UNITS.md`:
 part 6 decides what daily practice and the pages hold; parts 4–5 hold the rules for
 Part 1 and Part 2. `docs/VISION.md` is the one-page why. Older documents are in
@@ -65,6 +66,7 @@ The product architecture is in `docs/PRODUCT-ARCHITECTURE.md`; detailed exercise
 
 5. **Later expansion.**
    - Workplace communication scenarios can follow only after interview practice is delivering clear value.
+   - **Listen & Repeat design approved:** see [`docs/LISTEN-AND-REPEAT.md`](LISTEN-AND-REPEAT.md). It is a separate sentence-level audio-first exercise, not a replacement for interview practice or shadowing. Keep implementation behind the current end-to-end Practice priority until that core loop is validated.
 
 ## Current implementation checks
 
