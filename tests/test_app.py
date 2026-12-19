@@ -683,3 +683,48 @@ def test_quick_answers_feed_the_level(client, monkeypatch):
     level = client.get("/api/home").get_json()["level"]
     assert level["ready"] and level["answers"] == 3 and level["score"] == 67 and level["level"] == "B2"
     assert level["parts"]["quick"]["results"] == 3 and "full" not in level["parts"]
+
+
+def test_scoring_an_earlier_answer_leaves_its_verdict_and_schedule(client, monkeypatch):
+    import app as app_module
+    monkeypatch.setattr(app_module.Config, "OPENAI_API_KEY", "test-key")
+    item = app_module.bank.questions()[0]
+    # an answer judged before CEFR scoring existed: a verdict without "cefr"
+    monkeypatch.setattr(app_module.judge, "judge_answer", lambda q, said, marks, **kw: {
+        "content_ok": True, "overall": "", "corrected": "", "points": [], "fixed": [], "suggestions": []})
+    client.post("/api/answer-attempts", data={"kind": "answer", "ref": item["id"], "try_no": "1", "hint": "0",
+                                              "speech_s": "70", "transcript": "an earlier answer"})
+    rows_before = app_module.store.answer_rows("answer")
+    sched_before = app_module.answer_schedule(rows_before, app_module.store.today())
+    todo = client.get("/api/level/unscored").get_json()
+    assert todo["items"] == [{"source": "answer", "id": rows_before[0]["id"]}]
+    seen = {}
+    def fake_cefr(text, said, metrics=None):
+        seen.update(text=text, said=said, metrics=metrics)
+        return {"fluency": 62, "coherence": 66, "vocabulary": 70, "grammar": 58}
+    monkeypatch.setattr(app_module.judge, "judge_cefr", fake_cefr)
+    r = client.post("/api/level/score", json=todo["items"][0])
+    assert r.status_code == 200 and r.get_json()["cefr"]["grammar"] == 58
+    assert seen["text"] == item["text"] and seen["said"] == "an earlier answer" and seen["metrics"]["speech_s"] == 70
+    rows_after = app_module.store.answer_rows("answer")
+    assert rows_after[0]["verdict"] == rows_before[0]["verdict"]
+    assert app_module.answer_schedule(rows_after, app_module.store.today()) == sched_before
+    assert client.get("/api/level/unscored").get_json()["items"] == []
+    assert client.post("/api/level/score", json={"source": "nope", "id": 1}).status_code == 400
+    home = client.get("/api/home").get_json()["level"]
+    assert home["answers"] == 1 and home["unscored"] == 0
+
+
+def test_baseline_answer_is_scored_when_saved(client, monkeypatch):
+    import app as app_module, io
+    monkeypatch.setattr(app_module.Config, "OPENAI_API_KEY", "test-key")
+    monkeypatch.setattr(app_module.transcriber, "transcribe", lambda *a, **k: "my baseline answer")
+    monkeypatch.setattr(app_module.judge, "judge_cefr", lambda text, said, metrics=None:
+                        {"fluency": 61, "coherence": 63, "vocabulary": 65, "grammar": 59})
+    q = app_module.assess.QUESTIONS[0]["id"]
+    r = client.post("/api/assessment", data={"run": "2026-12-18T21:00:00", "question": q, "speech_s": "90",
+                                              "audio": (io.BytesIO(b"webm-bytes"), "a.webm", "audio/webm")},
+                    content_type="multipart/form-data")
+    assert r.status_code == 200
+    level = client.get("/api/home").get_json()["level"]
+    assert level["parts"]["test"]["score"] == 62

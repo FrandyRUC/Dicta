@@ -64,3 +64,26 @@ def test_estimate_mixes_both_and_reports_each_part_and_the_start():
     assert e["score"] == round((52 + 53 + 54 + 55 + 80) / 5)   # last five results
     assert e["start_score"] == 52                                # first five, for "since you started"
     assert [h["kind"] for h in e["history"]][-1] == "full"
+
+
+def test_scores_given_afterwards_and_baseline_answers_count():
+    from level import estimate, unscored
+    full = [{"id": 1, "kind": "answer", "try_no": 1, "hint": 0, "transcript": "x", "verdict": json.dumps({"content_ok": True}),
+             "cefr": json.dumps({"fluency": 70, "coherence": 70, "vocabulary": 70, "grammar": 70}), "created_at": "T1"},
+            {"id": 2, "kind": "answer", "try_no": 2, "hint": 0, "transcript": "redo", "verdict": None, "created_at": "T2"},
+            {"id": 3, "kind": "quick", "try_no": 1, "hint": 0, "transcript": "y", "verdict": None, "created_at": "T3"},
+            {"id": 4, "kind": "answer", "try_no": 1, "hint": 1, "transcript": "with hint", "verdict": None, "created_at": "T4"}]
+    tests = [{"id": 9, "question": "a1", "transcript": "t", "cefr": json.dumps({"fluency": 80, "coherence": 80, "vocabulary": 80, "grammar": 80}),
+              "created_at": "T5"},
+             {"id": 10, "question": "a2", "transcript": "t", "cefr": None, "created_at": "T6"}]
+    assert unscored(full, tests) == [("answer", 3), ("assessment", 10)]    # never a redo or a hinted answer
+    e = estimate(full, [], None, tests)
+    assert e["answers"] == 2 and [h["kind"] for h in e["history"]] == ["full", "test"]
+    assert e["parts"]["test"]["score"] == 80
+
+
+def test_pronunciation_summary_stays_apart():
+    from level import pronunciation
+    assert pronunciation([]) is None
+    p = pronunciation([{"score": 80, "accuracy": 90, "fluency": 85, "prosody": 70}, {"score": 70, "accuracy": 80, "fluency": None, "prosody": 60}])
+    assert p == {"readings": 2, "accuracy": 85, "fluency": 85, "prosody": 65, "score": 75}

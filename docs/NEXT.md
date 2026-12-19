@@ -32,6 +32,7 @@ Part 1 and Part 2. `docs/VISION.md` is the one-page why. Older documents are in
 | Simplification design: one daily line (Part 1 group + one Part 2 question), cards folded into Part 2, sentence practice moved to a library page, old docs archived | PR #52, UNITS part 6 (sections 42–50) |
 | Simplification code: home, daily flow and summary, repair step (`static/repair.js`), cards as Part 2 questions, progress page, sentence library page, README rewritten | PR #53, UNITS section 51 |
 | Three ways in (quick questions / one full answer / both); Part 1 plays the next question at once and judges in the background; shorter Part 1 feedback | PR #54, UNITS section 52 |
+| All real answers count toward the level: baseline-test answers scored on save, earlier answers scored on request ("Score them", kept apart from the verdict), Azure pronunciation shown beside the CEFR score | UNITS section 62 |
 | Part 1 answers scored on CEFR too (a group averaged counts once); group score in Part 1 feedback; score trend chart on My Progress | UNITS section 61 |
 | Transcription by Azure, judging and translation by Claude, chosen in `.env` (STT_PROVIDER, JUDGE_PROVIDER, ANTHROPIC_API_KEY) | UNITS section 60 |
 | Today page and left sidebar per `docs/design/today-reference.png`; CEFR level estimate (four judge scores, composite, target C1); bank-learned %, retest improvement, topic cards; Learning Path shell; level card on My Progress | UNITS section 59 |

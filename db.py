@@ -204,6 +204,13 @@ class Store:
             cols = {r["name"] for r in conn.execute("PRAGMA table_info(answer_attempts)")}
             if "reaction_s" not in cols:
                 conn.execute("ALTER TABLE answer_attempts ADD COLUMN reaction_s REAL")
+            # added later: CEFR scores given afterwards to an answer saved before scoring existed
+            # (kept apart from the verdict, which drives the retest schedule)
+            if "cefr" not in cols:
+                conn.execute("ALTER TABLE answer_attempts ADD COLUMN cefr TEXT")
+            cols = {r["name"] for r in conn.execute("PRAGMA table_info(assessments)")}
+            if "cefr" not in cols:
+                conn.execute("ALTER TABLE assessments ADD COLUMN cefr TEXT")
             # added later: the text the recogniser heard, for checking scores
             for table in ("attempts", "word_attempts"):
                 cols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
@@ -391,7 +398,7 @@ class Store:
     # ---------- monthly assessment ----------
 
     _ASSESS_FIELDS = ("run", "question_set", "question", "filename", "mime", "answer_s", "speech_s",
-                      "pauses", "long_pauses", "longest_pause_s", "words", "transcript", "listens", "text_shown")
+                      "pauses", "long_pauses", "longest_pause_s", "words", "transcript", "listens", "text_shown", "cefr")
 
     def add_assessment(self, **fields):
         now = self.now()
@@ -402,6 +409,19 @@ class Store:
                 f"VALUES (?, ?, {', '.join('?' for _ in cols)})",
                 (now.isoformat(timespec="seconds"), now.date().isoformat(), *[fields[c] for c in cols]))
             return cur.lastrowid
+
+    def set_cefr(self, source, row_id, cefr):
+        """Store CEFR scores given afterwards: source is "answer" or "assessment"."""
+        table = {"answer": "answer_attempts", "assessment": "assessments"}[source]
+        with self._conn() as conn:
+            conn.execute(f"UPDATE {table} SET cefr = ? WHERE id = ?", (json.dumps(cefr), row_id))
+
+    def reading_scores(self, n=30):
+        """The last Azure pronunciation scores of read-aloud sentences, newest first."""
+        with self._conn() as conn:
+            return [dict(r) for r in conn.execute(
+                "SELECT day, score, accuracy, fluency, prosody FROM attempts WHERE engine = 'azure' "
+                "AND accuracy IS NOT NULL ORDER BY id DESC LIMIT ?", (n,))]
 
     def assessments(self):
         """Every answer, oldest first."""
