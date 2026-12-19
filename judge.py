@@ -366,6 +366,31 @@ def parse_answer_reply(text, n_points, n_marks):
             "corrected": str(data.get("corrected") or "").strip()[:4000], "suggestions": out[:2]}
 
 
+def spoken_cue(verdict, passed=None, redo=False, marks=()):
+    """One short coaching line to be read aloud after a Part 2 answer (DESIGN-HANDOFF,
+    Feedback). Always English: the judge's notes are Chinese and the voice reads
+    English. Built only from the verdict, so it never says more than the screen shows.
+    A first answer names the one highest-priority correction; a second answer says how
+    many of the marked changes came across. None when there is nothing to say."""
+    if not verdict:
+        return None
+    if redo:
+        n, total = sum(verdict.get("fixed") or []), len(marks)
+        if not total:
+            return None
+        if n == total:
+            return "You fixed it. Well done." if total == 1 else "You fixed both. Well done."
+        if n:
+            return f"You fixed {n} of the {total}. Look at the one that is still marked."
+        return "Not fixed yet. Listen to the better version once more."
+    suggestions = verdict.get("suggestions") or []
+    if suggestions:
+        return "One thing to work on. A more natural way to say it: " + suggestions[0]["better"]
+    if passed:
+        return "Good answer. Nothing important to change this time."
+    return "Your English was clear. The main thing to work on is the content."
+
+
 def parse_redo_reply(text, n_marks):
     data = _json_object(text)
     return {"fixed": _bools(data.get("fixed"), n_marks), "note": str(data.get("note") or "").strip()[:200]}

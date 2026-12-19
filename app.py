@@ -24,7 +24,7 @@ from pronounce import PhoneCompare, Pronouncer
 from stt import STTError, Transcriber
 from translate import TranslationError, Translator
 from tts import Speaker, TTSError
-from judge import Judge, JudgeError
+from judge import Judge, JudgeError, spoken_cue
 import units as units_mod
 import cards as cards_mod
 import questions as questions_mod
@@ -942,11 +942,8 @@ def api_answer_attempt():
         verdict["ms"] = judge_ms
     spoken_feedback = None
     if kind == "answer" and verdict:
-        # Speak only the single highest-priority correction; the full detail remains on screen.
-        if verdict.get("suggestions"):
-            spoken_feedback = "One thing to improve: " + verdict["suggestions"][0]["better"]
-        elif verdict.get("overall"):
-            spoken_feedback = verdict["overall"][:240]
+        # one short English cue read aloud; the full detail stays on screen
+        spoken_feedback = spoken_cue(verdict, passed, redo=try_no == 2, marks=marks)
         if spoken_feedback:
             _spoken_corrections.add(spoken_feedback)
     out = dict(ok=True, passed=passed, judge=verdict, error=error, transcript=transcript,
@@ -1140,7 +1137,7 @@ def api_selfcheck_cache():
     return jsonify(words=words)
 
 
-_CLIENT_EVENTS = {"bad_clip", "tts_fallback", "speech_failed", "selfcheck", "score_timing"}
+_CLIENT_EVENTS = {"bad_clip", "tts_fallback", "speech_failed", "selfcheck", "score_timing", "answer_upload"}
 
 
 @app.route("/api/client-log", methods=["POST"])

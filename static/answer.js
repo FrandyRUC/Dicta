@@ -438,7 +438,7 @@ const ANS = {
 
 const ans = {
   list: [], i: 0, q: null, tryNo: 1, hint: 0, listens: 0, textShown: 0, rec: null, phase: "idle",
-  first: null, results: [], resolve: null, gen: 0, left: false,
+  first: null, results: [], resolve: null, gen: 0, left: false, mine: {}, pending: null, alt: null,
 };
 
 /* Answer one of the questions offered; resolves when done or left. */
@@ -456,14 +456,66 @@ function ansStatus(text, cls = "") {
   el.className = "auto-state talk-status" + (cls ? " " + cls : "");
 }
 
-function ansButtons({ main = "", replay = false, text = false, hint = false, skip = false }) {
+/* The buttons of a state. `alt` is a quieter second action, {label, action}. */
+function ansButtons({ main = "", replay = false, text = false, hint = false, skip = false, alt = null }) {
   const b = $("btn-ans-main");
   b.innerHTML = main;
   b.hidden = !main;
   $("btn-ans-replay").hidden = !replay;
+  $("btn-ans-replay").disabled = false;
+  $("btn-ans-replay").classList.remove("playing");
+  $("ans-listen-label").textContent = "再听一遍题目";
   $("btn-ans-text").hidden = !text || ans.textShown;
   $("btn-ans-hint").hidden = !hint || ans.hint;
   $("btn-ans-skip").hidden = !skip || ans.i + 1 >= ans.list.length;
+  const a = $("btn-ans-alt");
+  a.hidden = !alt;
+  a.innerHTML = alt ? alt.label : "";
+  ans.alt = alt ? alt.action : null;
+}
+
+/* The step of the loop the learner is on: listen, answer, feedback, repair, retry. */
+function setAnsStep(step) {
+  for (const li of $("ans-steps").children) {
+    const order = ["listen", "answer", "feedback", "repair", "retry"];
+    const at = order.indexOf(step), mine = order.indexOf(li.dataset.step);
+    li.classList.toggle("current", mine === at);
+    li.classList.toggle("done", mine < at);
+    if (mine === at) li.setAttribute("aria-current", "step"); else li.removeAttribute("aria-current");
+  }
+}
+
+/* What went wrong with the microphone, in words that say what to do. */
+function micProblem(e) {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return "这个页面拿不到麦克风：要用 https 或 localhost 打开";
+  const n = e && e.name;
+  if (n === "NotAllowedError" || n === "SecurityError") return "麦克风被拒绝了。点地址栏左边的图标允许使用麦克风，再按回车";
+  if (n === "NotFoundError" || n === "OverconstrainedError") return "没找到麦克风。接上或换一个输入设备，再按回车";
+  if (n === "NotReadableError" || n === "AbortError") return "麦克风被别的程序占着，关掉它再按回车";
+  if (n === "NotSupportedError") return "这个浏览器不支持录音，换新版的 Chrome、Edge 或 Safari";
+  return "麦克风打不开（" + ((e && e.message) || n || "原因不明") + "），按回车再试";
+}
+
+/* The learner's own recordings of this question (1: first answer, 2: answer again). */
+function dropAnsRecordings() {
+  for (const url of Object.values(ans.mine || {})) URL.revokeObjectURL(url);
+  ans.mine = {};
+}
+
+function ansPlayMine(which) {
+  const url = ans.mine && ans.mine[which];
+  if (!url) return;
+  stopSpeech();
+  const a = new Audio(url);
+  state.audio = a;
+  a.play().catch(() => toast("录音没放出来", 2000));
+}
+
+function mineButtons() {
+  const out = [];
+  if (ans.mine[1]) out.push(`<button class="btn small" data-mine="1">▶ ${ans.mine[2] ? "第一遍的录音" : "听我刚才的回答"}</button>`);
+  if (ans.mine[2]) out.push(`<button class="btn small" data-mine="2">▶ 这一遍的录音</button>`);
+  return out.length ? `<div class="fb-media">${out.join("")}</div>` : "";
 }
 
 const ANS_KIND = { behavioural: "行为面试题", design: "系统设计题", card: "讲卡片" };
@@ -471,10 +523,12 @@ const ANS_KIND = { behavioural: "行为面试题", design: "系统设计题", ca
 function showAnswerQuestion() {
   const q = ans.list[ans.i];
   ans.gen++;
-  Object.assign(ans, { q, tryNo: 1, hint: 0, listens: 0, textShown: 0, first: null, phase: "listen" });
+  dropAnsRecordings();
+  Object.assign(ans, { q, tryNo: 1, hint: 0, listens: 0, textShown: 0, first: null, phase: "listen", pending: null });
   $("btn-ans-skip").innerHTML = "换一道 <kbd>S</kbd>";
-  const part = q.part === "retest" ? " · 复测（这道题以前答过，什么都不看再答一次）" : "";
-  $("ans-where").textContent = `完整回答 · ${ANS_KIND[q.kind] || ""} ${q.id}${part}`;
+  $("ans-steps").hidden = false;
+  const part = q.part === "retest" ? " · 复测：以前答过，什么都不看再答一次" : "";
+  $("ans-where").textContent = `完整回答 · ${ANS_KIND[q.kind] || ""}${part}`;
   const slide = q.kind === "card" && q.slide_url;
   $("ans-slide").hidden = !slide;
   if (slide) {
@@ -493,7 +547,7 @@ function showAnswerQuestion() {
 
 function showAnswerText(on) {
   const el = $("ans-question");
-  el.textContent = on ? ans.q.text : "题目只放声音，像真实面试一样听。实在没听懂按 T 看文字";
+  el.textContent = on ? ans.q.text : "题目只放声音，像真实面试一样听。";
   el.classList.toggle("hidden-text", !on);
 }
 
@@ -504,12 +558,25 @@ async function playQuestion() {
   if (ans.rec) closeAnsRec(ans.rec);
   ans.phase = "listen";
   ans.listens++;
-  ansButtons({});
-  ansStatus("🔊 听题…", "listen");
+  setAnsStep(ans.tryNo === 2 ? "retry" : "listen");
+  ansButtons({ text: ans.tryNo === 1 });
+  const pill = $("btn-ans-replay");          // the playing state stays in view
+  pill.hidden = false;
+  pill.disabled = true;
+  pill.classList.add("playing");
+  $("ans-listen-label").textContent = "正在放题…";
+  ansStatus(ans.tryNo === 2 ? "🔊 再听一遍题目，然后重答" : "🔊 听题…", "listen");
   const r = await speak(ans.q.text, "sentence");
   if (gen !== ans.gen || state.view !== "answer") return;
-  if (r === "failed") toast("题目没放出来，按 T 看文字也行", 3000);
+  if (r === "failed") toast("题目没放出来，可以看题目文字", 3000);
   startAnsRecording();
+}
+
+function ansMicFailed(e) {
+  const why = micProblem(e);
+  ansStatus(why, "idle");
+  ans.phase = "look";
+  ansButtons({ main: "开始答 <kbd>⏎</kbd>", replay: ans.tryNo === 1, text: ans.tryNo === 1 });
 }
 
 async function startAnsRecording() {
@@ -519,10 +586,7 @@ async function startAnsRecording() {
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
   } catch (e) {
-    toast("拿不到麦克风权限：" + e.message, 4000);
-    ansStatus("拿不到麦克风，检查浏览器权限后按回车再试", "idle");
-    ans.phase = "look";
-    ansButtons({ main: "开始答 <kbd>⏎</kbd>", replay: true, text: true });
+    if (gen === ans.gen) ansMicFailed(e);
     return;
   }
   if (gen !== ans.gen || state.view !== "answer") { stream.getTracks().forEach((t) => t.stop()); return; }
@@ -534,14 +598,22 @@ async function startAnsRecording() {
   ans.phase = "rec";
   fx.recStart();
   await sleep(160);
-  rec.recorder = new MediaRecorder(stream);
+  try {
+    rec.recorder = new MediaRecorder(stream);
+  } catch (e) {
+    stream.getTracks().forEach((t) => t.stop());
+    ans.rec = null;
+    ansMicFailed({ name: "NotSupportedError", message: e.message });
+    return;
+  }
   rec.recorder.ondataavailable = (e) => { if (e.data.size) rec.chunks.push(e.data); };
   rec.stopped = new Promise((resolve) => { rec.recorder.onstop = resolve; });
   rec.recorder.start();
   rec.started = performance.now();
   const redo = ans.tryNo === 2;
+  setAnsStep(redo ? "retry" : "answer");
   ansButtons({ main: "答完了 <kbd>⏎</kbd>", replay: !redo, text: !redo, hint: !redo, skip: !redo });
-  ansStatus(redo ? "🎙 再答一遍，把刚才那两处改过来" : "🎙 用英文回答，1–2 分钟。想一会儿再开口也正常", "rec");
+  ansStatus(redo ? "🎙 不看反馈再答一遍，把刚才标出的地方说对" : "🎙 用英文回答，1–2 分钟。想一会儿再开口也正常", "rec");
   $("ans-meter").hidden = false;
   watchAnsLevel(rec);
 }
@@ -644,7 +716,7 @@ async function stopAnsRecording() {
   if (rec.noSpeech || !rec.firstVoice) {
     ans.phase = "look";
     ansButtons({ main: "开始答 <kbd>⏎</kbd>", replay: ans.tryNo === 1, text: ans.tryNo === 1, skip: ans.tryNo === 1 });
-    ansStatus("没听到声音。准备好了按回车开始，空格重听", "idle");
+    ansStatus("没听到声音。准备好了按回车开始" + (ans.tryNo === 1 ? "，空格重听" : ""), "idle");
     return;
   }
   if (rec.chunked) {
@@ -652,8 +724,11 @@ async function stopAnsRecording() {
     if (rec.segmenter.speechMs() > 150 || !rec.pieces) sendAnsPiece(rec, quiet);
   }
   if (typeof addSpeech === "function") addSpeech(Math.min(180000, rec.lastVoice - rec.firstVoice));
+  setAnsStep(ans.tryNo === 2 ? "retry" : "feedback");
   ansStatus("正在听你说了什么…", "busy");
   const blob = new Blob(rec.chunks, { type: rec.recorder.mimeType || "audio/webm" });
+  if (ans.mine[ans.tryNo]) URL.revokeObjectURL(ans.mine[ans.tryNo]);
+  ans.mine[ans.tryNo] = URL.createObjectURL(blob);
   let stats = {};
   try { stats = speechStats(await frameLoudness(blob)); } catch (e) { console.warn("could not measure pauses:", e); }
   let transcript = "";
@@ -661,7 +736,7 @@ async function stopAnsRecording() {
     const texts = await Promise.all(rec.pieceTexts);
     if (texts.every((t) => t !== null)) transcript = texts.map((t) => t.trim()).filter(Boolean).join(" ");
   }
-  ansStatus("正在判断…（长回答要十几秒）", "busy");
+  if (rec.gen !== ans.gen) return;
   const form = new FormData();
   form.append("kind", "answer");
   form.append("ref", ans.q.id);
@@ -673,27 +748,76 @@ async function stopAnsRecording() {
   for (const [k, v] of Object.entries(stats)) if (v !== null && v !== undefined) form.append(k, String(v));
   if (transcript) form.append("transcript", transcript);
   form.append("audio", blob, "answer");
+  ans.pending = { form, stats, stoppedAt, pieces: rec.pieces, transcript };
+  submitAnswer();
+}
+
+/* Send the answer to be saved, transcribed and judged. A network or server failure keeps
+   the recording on the page so it can be sent again; nothing is counted against the learner. */
+async function submitAnswer() {
+  const p = ans.pending;
+  if (!p) return;
+  const gen = ans.gen;
+  ans.phase = "judging";
+  ansButtons({});
+  $("ans-feedback").hidden = true;
+  ansStatus("正在判断…（长回答要十几秒）", "busy");
   let res;
   try {
-    const r = await fetch("/api/answer-attempts", { method: "POST", body: form });
-    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`);
+    const r = await fetch("/api/answer-attempts", { method: "POST", body: p.form });
+    if (!r.ok) {
+      const e = new Error((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`);
+      e.status = r.status;
+      throw e;
+    }
     res = await r.json();
   } catch (e) {
-    res = { passed: null, judge: null, error: "没保存上：" + e.message, transcript, marks: [] };
+    if (gen !== ans.gen) return;
+    uploadFailed(e);
+    return;
   }
-  if (rec.gen !== ans.gen) return;
-  const totalMs = performance.now() - stoppedAt;
+  if (gen !== ans.gen) return;
+  ans.pending = null;
+  const totalMs = performance.now() - p.stoppedAt;
   if (typeof reportClient === "function") {
-    reportClient("score_timing", ans.q.id, `完整回答第 ${ans.tryNo} 遍：停止后 ${(totalMs / 1000).toFixed(2)} 秒出结果，转写 ${rec.pieces} 段边说边传`);
+    reportClient("score_timing", ans.q.id, `完整回答第 ${ans.tryNo} 遍：停止后 ${(totalMs / 1000).toFixed(2)} 秒出结果，转写 ${p.pieces} 段边说边传`);
   }
-  if (ans.tryNo === 1) afterFirstAnswer(res, stats, totalMs);
-  else afterRedo(res, stats, totalMs);
+  if (ans.tryNo === 1) afterFirstAnswer(res, p.stats, totalMs);
+  else afterRedo(res, p.stats, totalMs);
+}
+
+/* The answer did not reach the server, or the server could not take it. */
+function uploadFailed(e) {
+  const client = e.status >= 400 && e.status < 500;     // the server refused this recording: sending it again will not help
+  if (typeof reportClient === "function") reportClient("answer_upload", ans.q.id, `第 ${ans.tryNo} 遍没传上去：${e.message}`);
+  const parts = [`<p class="fb-kicker">没传上去</p>`];
+  if (client) {
+    parts.push(`<h2 class="fb-headline">这段录音服务器收不了</h2>`,
+      `<p class="fb-text">原因：${escapeHtml(e.message)}。这不算你答得不好，再录一遍就行。</p>`);
+  } else {
+    parts.push(`<h2 class="fb-headline">网络或服务器出了问题</h2>`,
+      `<p class="fb-text">原因：${escapeHtml(e.message)}。录音还在这个页面里，没有丢，按回车重新提交。</p>`);
+  }
+  parts.push(mineButtons());
+  $("ans-feedback").innerHTML = parts.join("");
+  $("ans-feedback").hidden = false;
+  const again = () => { ans.pending = null; $("ans-feedback").hidden = true; ans.phase = "look"; ansMain(); };
+  if (client) {
+    ans.pending = null;
+    ans.phase = "upload-refused";
+    ansButtons({ main: "再录一遍 <kbd>⏎</kbd>" });
+    ansStatus("按回车重新回答", "idle");
+  } else {
+    ans.phase = "upload";
+    ansButtons({ main: "重新提交 <kbd>⏎</kbd>", alt: { label: "不提交了，重新答", action: again } });
+    ansStatus("按回车重新提交这段录音", "idle");
+  }
 }
 
 function marksList(marks, fixed) {
   return `<ul class="ans-marks">${marks.map((m, n) => {
     const ok = fixed[n];
-    return `<li class="${ok ? "hit" : "miss"}">${ok ? "✓" : "✗"} ${escapeHtml(m.better)}</li>`;
+    return `<li class="${ok ? "hit" : "miss"}"><span class="mark-sign">${ok ? "✓" : "✗"}</span> ${escapeHtml(m.better)}${playButton(m.better)}</li>`;
   }).join("")}</ul>`;
 }
 
@@ -713,7 +837,7 @@ function fullAnswer(said, corrected) {
 }
 
 function playButton(text) {
-  return `<button class="btn small ans-play" data-say="${escapeHtml(text)}" title="听一下">🔊</button>`;
+  return `<button class="btn small ans-play" data-say="${escapeHtml(text)}" title="听一下" aria-label="听一下">🔊</button>`;
 }
 
 function refLine(stats, res, extra = []) {
@@ -724,52 +848,76 @@ function refLine(stats, res, extra = []) {
   return `<p class="recall-ref">${[...ref, ...extra].join(" · ")}</p>`;
 }
 
+/* The one most important correction, large: the learner's words with the change marked,
+   then the better version to hear. A second mark, if any, sits below it, quieter. */
+function priorityHtml(marks) {
+  const [m, second] = marks;
+  const said = m.said
+    ? `<div class="fb-card"><p class="fb-kicker">你说的</p><p class="fb-said">${diffHtml(m.said, m.better)}</p>` +
+      `<p class="fb-sub">只改这一小处，其他照你的说法。</p></div>` : "";
+  const out = [
+    `<p class="fb-kicker">一件要改的事</p>`,
+    `<h2 class="fb-headline">${escapeHtml(m.why || "把这一句说得更自然")}</h2>`,
+    said,
+    `<div class="fb-card tint"><p class="fb-kicker">更自然的说法 ${playButton(m.better)}</p><p class="fb-better">${escapeHtml(m.better)}</p></div>`,
+  ];
+  if (second) {
+    out.push(`<div class="fb-second"><p class="fb-kicker">还有一处</p>` +
+      (second.said ? `<p class="fb-said small">${diffHtml(second.said, second.better)}</p>` : "") +
+      `<p class="fb-better small">${escapeHtml(second.better)}${playButton(second.better)}</p>` +
+      (second.why ? `<p class="talk-tip">${escapeHtml(second.why)}</p>` : "") + `</div>`);
+  }
+  return out.join("");
+}
+
 function afterFirstAnswer(res, stats, totalMs) {
   const J = res.judge;
   ans.first = { speech_s: stats.speech_s || 0, long_pauses: stats.long_pauses, marks: J ? J.suggestions : [] };
   const verdict = res.passed ? ["pass", "过关 ✓"]
-    : res.passed === null ? ["again", `这次没判断（${escapeHtml(res.error || "出了点问题")}），算练过`]
+    : res.passed === null ? ["again", "算练过"]
     : ans.hint ? ["again", "看了提示，这一遍算练过"]
-    : ["again", "还没过，看一下差在哪"];
-  const parts = [`<div class="recall-verdict ${verdict[0]}">${verdict[1]}</div>`];
+    : ["again", "还没过"];
+  const parts = [`<div class="fb-verdict ${verdict[0]}">${verdict[1]}</div>`];
+  const details = [];
   if (J) {
     if (res.marks && res.marks.length) {
       const n = J.fixed.reduce((a, b) => a + b, 0);
-      parts.push(`<p class="talk-why">上次标的 ${res.marks.length} 处，这次说对了 ${n} 处：</p>${marksList(res.marks, J.fixed)}`);
+      parts.push(`<div class="fb-retest"><p class="fb-kicker">复测 · 上次标的 ${res.marks.length} 处，这次说对了 ${n} 处</p>${marksList(res.marks, J.fixed)}</div>`);
+    }
+    if (J.suggestions.length) parts.push(priorityHtml(J.suggestions));
+    else {
+      parts.push(`<p class="fb-kicker">这一遍</p>`,
+        `<h2 class="fb-headline">${res.passed ? "答得好，英语没有要特别改的地方" : "英语没有要特别改的地方"}</h2>`);
     }
     const why = [];
     if (!res.passed && !ans.hint) {
       if (!J.content_ok) why.push("内容还没答到位");
-      if ((stats.speech_s || 0) < res.min_speech_s) why.push(`说了 ${Math.round(stats.speech_s || 0)} 秒（要 ${res.min_speech_s} 秒）`);
+      if ((stats.speech_s || 0) < res.min_speech_s) why.push(`说了 ${Math.round(stats.speech_s || 0)} 秒，要 ${res.min_speech_s} 秒以上`);
     }
-    if (why.length) parts.push(`<p class="talk-why">${why.join("，")}</p>`);
-    const content = [];
-    if (J.content_note) content.push(`<p class="talk-note">${escapeHtml(J.content_note)}</p>`);
+    const content = [J.content_note.replace(/[。.]\s*$/, ""), why.join("，")].filter(Boolean).map(escapeHtml).join("。");
+    if (content) parts.push(`<p class="fb-content"><span class="fb-tag">内容</span>${content}</p>`);
+    if (J.overall) details.push(`<p class="ans-overall"><b>整体：</b>${escapeHtml(J.overall)}</p>`);
     if (J.points && J.points.length) {
-      content.push(`<ul class="talk-points">${ans.q.points.map((p, n) =>
-        `<li class="${J.points[n] ? "hit" : "miss"}">${J.points[n] ? "✓" : "✗"} ${escapeHtml(p)}</li>`).join("")}</ul>`);
+      details.push(`<ul class="talk-points">${ans.q.points.map((pt, n) =>
+        `<li class="${J.points[n] ? "hit" : "miss"}">${J.points[n] ? "✓" : "✗"} ${escapeHtml(pt)}</li>`).join("")}</ul>`);
     }
-    if (J.overall) parts.push(`<p class="ans-overall"><b>整体：</b>${escapeHtml(J.overall)}</p>`);
-    if (res.transcript) parts.push(fullAnswer(res.transcript, J.corrected));
-    const language = J.suggestions.map((s) => {
-      const said = s.said ? `<div class="fb-row"><span class="fb-label">你说的</span><span class="fb-said">${diffHtml(s.said, s.better)}</span></div>` : "";
-      const why = s.why ? `<p class="talk-tip">${escapeHtml(s.why)}</p>` : "";
-      return `${said}<div class="fb-row"><span class="fb-label">改好的</span><span class="fb-better">${escapeHtml(s.better)}${playButton(s.better)}</span></div>${why}`;
-    });
-    if (!language.length) language.push(`<p class="talk-note">没有要特别改的地方 ✓</p>`);
-    parts.push(`<div class="talk-cols">${talkColumn("内容", content)}${talkColumn("语言 · 重答时重点改这两处", language)}</div>`);
-  } else if (res.transcript) {
-    parts.push(fullAnswer(res.transcript, ""));
+    if (res.transcript) details.push(fullAnswer(res.transcript, J.corrected));
+  } else {
+    parts.push(`<p class="fb-kicker">这一遍</p>`, `<h2 class="fb-headline">这次没判断出来</h2>`,
+      `<p class="fb-text">原因：${escapeHtml(res.error || "出了点问题")}。录音已经保存，这一遍算练过，不算你答得不好。</p>`);
+    if (res.transcript) details.push(fullAnswer(res.transcript, ""));
   }
+  parts.push(mineButtons());
   const extra = [];
   if (ans.listens > 1) extra.push(`听了 ${ans.listens} 遍题`);
   if (ans.textShown) extra.push("看了题目文字");
   extra.push(`说完 ${(totalMs / 1000).toFixed(1)} 秒出结果`);
-  parts.push(refLine(stats, res, extra));
+  details.push(refLine(stats, res, extra));
+  parts.push(`<details class="fb-details"><summary>看全文和细节</summary>${details.join("")}</details>`);
   $("ans-feedback").innerHTML = parts.join("");
   $("ans-feedback").hidden = false;
   $("ans-hint").hidden = true;
-  // Speak one priority correction; keep the full transcript and detailed marks on screen.
+  // one short spoken cue; the detail stays on screen
   if (res.spoken_feedback) speak(res.spoken_feedback, "sentence");
   if (res.passed) { fx.pass(); celebrate("过关 ✓"); }
   ans.results.push({ id: ans.q.id, kind: ans.q.kind, passed: !!res.passed,
@@ -777,11 +925,12 @@ function afterFirstAnswer(res, stats, totalMs) {
   // the loop: repair the marked sentences, then answer again, unless it passed with
   // nothing to change, or could not be judged
   const redo = J && (J.suggestions.length || !res.passed);
+  const retry = { label: "直接重答", action: startRedo };
   if (redo && J.suggestions.length && typeof runRepair === "function") {
     ans.phase = "fix";
     ans.marks = J.suggestions;
-    ansButtons({ main: "修这两句 <kbd>⏎</kbd>" });
-    ansStatus(`看完反馈，按回车把标出来的 ${J.suggestions.length} 句练一下：先跟读，再看中文说英文`, "again");
+    ansButtons({ main: `${J.suggestions.length > 1 ? "修这两句" : "修这一句"} <kbd>⏎</kbd>`, alt: retry });
+    ansStatus("先把标出来的说法练一下（跟读，再看中文说英文），然后重答", "again");
   } else if (redo) {
     ans.phase = "repair";
     ansButtons({ main: "重答这道题 <kbd>⏎</kbd>" });
@@ -796,20 +945,21 @@ function afterFirstAnswer(res, stats, totalMs) {
 function afterRedo(res, stats, totalMs) {
   const J = res.judge;
   const marks = res.marks || [];
-  const parts = [];
+  const parts = [`<p class="fb-kicker">重答</p>`];
   if (!J) {
-    parts.push(`<div class="recall-verdict again">这次没判断（${escapeHtml(res.error || "出了点问题")}），算练过</div>`);
+    parts.push(`<h2 class="fb-headline">这次没判断出来</h2>`,
+      `<p class="fb-text">原因：${escapeHtml(res.error || "出了点问题")}。录音已经保存，算练过。</p>`);
   } else if (marks.length) {
     const n = J.fixed.reduce((a, b) => a + b, 0);
     const last = ans.results[ans.results.length - 1];
     if (last && last.id === ans.q.id) last.fixed = J.fixed;
     const all = n === marks.length;
-    parts.push(`<div class="recall-verdict ${all ? "pass" : "again"}">刚才那 ${marks.length} 处，改过来 ${n} 处${all ? " ✓" : ""}</div>`);
+    parts.push(`<h2 class="fb-headline">刚才标的 ${marks.length} 处，改过来 ${n} 处${all ? " ✓" : ""}</h2>`);
     parts.push(marksList(marks, J.fixed));
-    if (J.note) parts.push(`<p class="talk-note">${escapeHtml(J.note)}</p>`);
+    if (J.note) parts.push(`<p class="fb-text">${escapeHtml(J.note)}</p>`);
     if (all) fx.pass();
   } else {
-    parts.push(`<div class="recall-verdict pass">又答了一遍 ✓</div>`);
+    parts.push(`<h2 class="fb-headline">又答了一遍 ✓</h2>`);
   }
   const cmp = [];
   const a = ans.first ? ans.first.speech_s : 0, b = stats.speech_s || 0;
@@ -818,13 +968,29 @@ function afterRedo(res, stats, totalMs) {
     cmp.push(`长停顿 ${ans.first.long_pauses} → ${stats.long_pauses} 次${stats.long_pauses <= ans.first.long_pauses ? " ✓" : ""}`);
   }
   if (cmp.length) parts.push(`<p class="ans-compare">${cmp.join(" · ")}</p>`);
-  if (res.transcript) parts.push(fullAnswer(res.transcript, ""));
-  parts.push(`<p class="talk-tip">过几天这道题会回来，到时候什么都不看再答一次，那次才看出真正学会了多少。</p>`);
+  parts.push(mineButtons());
+  if (res.transcript) parts.push(`<details class="fb-details"><summary>看这一遍的全文</summary>${fullAnswer(res.transcript, "")}</details>`);
+  parts.push(`<p class="talk-tip">过几天这道题会回来，到时候什么都不看再答一次，那次才看得出真正记住了多少。</p>`);
   $("ans-feedback").innerHTML = parts.join("");
   $("ans-feedback").hidden = false;
+  if (res.spoken_feedback) speak(res.spoken_feedback, "sentence");
   ans.phase = "done";
   ansButtons({ main: "继续 <kbd>⏎</kbd>" });
   ansStatus("按回车继续", "");
+}
+
+/* Answer the same question again: the question is played once more, its text is shown
+   (UNITS section 37), and the feedback from the first answer is out of view. */
+function startRedo() {
+  if (state.view !== "answer") return;
+  stopSpeech();
+  if (typeof cancelRepair === "function") cancelRepair();
+  ans.tryNo = 2;
+  $("ans-feedback").hidden = true;
+  $("ans-feedback").innerHTML = "";
+  $("ans-repair").hidden = true;
+  showAnswerText(true);
+  playQuestion();
 }
 
 /* Enter, or the big button. */
@@ -832,30 +998,30 @@ function ansMain() {
   if (state.view !== "answer") return;
   if (ans.phase === "look") { ans.gen++; startAnsRecording(); return; }
   if (ans.phase === "rec") { stopAnsRecording(); return; }
+  if (ans.phase === "upload") { submitAnswer(); return; }
+  if (ans.phase === "upload-refused") {
+    $("ans-feedback").hidden = true;
+    ans.phase = "look";
+    ans.gen++;
+    startAnsRecording();
+    return;
+  }
   if (ans.phase === "fixing") { repairMain(); return; }
   if (ans.phase === "fix") {
     stopSpeech();
     ans.phase = "fixing";
+    setAnsStep("repair");
     const gen = ans.gen;
     $("ans-feedback").hidden = true;
     runRepair(ans.marks || []).then(() => {
       if (gen !== ans.gen || state.view !== "answer") return;
-      $("ans-feedback").hidden = false;
       ans.phase = "repair";
       ansButtons({ main: "重答这道题 <kbd>⏎</kbd>" });
-      ansStatus("修完了。按回车不看文字重答同一道题，把那两处说对", "again");
+      ansStatus("修完了。按回车再听一遍题目，不看反馈重答，把标出的地方说对", "again");
     });
     return;
   }
-  if (ans.phase === "repair") {
-    stopSpeech();
-    ans.tryNo = 2;
-    ans.gen++;
-    showAnswerText(true);
-    ans.phase = "look";
-    startAnsRecording();
-    return;
-  }
+  if (ans.phase === "repair") { startRedo(); return; }
   if (ans.phase === "done") endAnswer();
 }
 
@@ -894,6 +1060,8 @@ function endAnswer() {
   ans.gen++;
   stopSpeech();
   if (ans.rec) closeAnsRec(ans.rec);
+  dropAnsRecordings();
+  ans.pending = null;
   ans.phase = "idle";
   const resolve = ans.resolve;
   ans.resolve = null;
@@ -912,9 +1080,12 @@ function wireAnswer() {
   $("btn-ans-hint").addEventListener("click", ansHint);
   $("btn-ans-skip").addEventListener("click", () => quick.active ? quickClick("btn-ans-skip") : ansSkip());
   $("btn-ans-leave").addEventListener("click", () => { if (quick.active) quickClick("btn-ans-leave"); else cancelAnswer(); });
+  $("btn-ans-alt").addEventListener("click", () => { if (!quick.active && ans.alt) ans.alt(); });
   $("ans-feedback").addEventListener("click", (e) => {
     const b = e.target.closest("[data-say]");
-    if (b) speak(b.dataset.say, "sentence");
+    if (b) { speak(b.dataset.say, "sentence"); return; }
+    const m = e.target.closest("[data-mine]");
+    if (m) ansPlayMine(m.dataset.mine);
   });
   document.addEventListener("keydown", (e) => {
     if (state.view !== "answer" || e.target.closest("select, input, textarea") || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -962,6 +1133,7 @@ function runQuickGroup(group) {
     switchView("answer");
     $("ans-slide").hidden = true;
     $("ans-hint").hidden = true;
+    $("ans-steps").hidden = true;
     showQuickQuestion();
   });
 }
@@ -1004,7 +1176,7 @@ async function quickStartRecording() {
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
   } catch (e) {
-    toast("拿不到麦克风权限：" + e.message, 4000);
+    toast(micProblem(e), 5000);
     quickFinish(null, { missed: true, reaction: 0, answerS: 0 });
     return;
   }

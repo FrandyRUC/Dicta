@@ -31,7 +31,8 @@ Part 1 and Part 2. `docs/VISION.md` is the one-page why. Older documents are in
 | Part 1 code | PR #51 |
 | Simplification design: one daily line (Part 1 group + one Part 2 question), cards folded into Part 2, sentence practice moved to a library page, old docs archived | PR #52, UNITS part 6 (sections 42–50) |
 | Simplification code: home, daily flow and summary, repair step (`static/repair.js`), cards as Part 2 questions, progress page, sentence library page, README rewritten | PR #53, UNITS section 51 |
-| Three ways in (quick questions / one full answer / both); Part 1 plays the next question at once and judges in the background; shorter Part 1 feedback | this PR, UNITS section 52 |
+| Three ways in (quick questions / one full answer / both); Part 1 plays the next question at once and judges in the background; shorter Part 1 feedback | PR #54, UNITS section 52 |
+| Part 2 voice loop per DESIGN-HANDOFF phase 1: one-priority feedback layout, English spoken cue (also after the retry), own-recording replay, retry hides the previous feedback and replays the question, upload retry, plain microphone errors, step bar, design tokens | UNITS section 58 |
 
 ## Next, in this order (updated 2026-12-18; agreed with the user)
 

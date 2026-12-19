@@ -331,31 +331,48 @@
     </section>
 
     <!-- Part 1 quick questions and Part 2 full answers (docs/UNITS.md, parts 4–6) -->
-    <section id="view-answer" class="view" hidden>
-      <div class="card talk-card" id="ans-card">
-        <div class="card-head">
+    <!-- Practice session (docs/DESIGN-HANDOFF.md, screen D): listen → answer → feedback → repair → retry -->
+    <section id="view-answer" class="view session" hidden>
+      <div class="card talk-card session-card" id="ans-card">
+        <div class="card-head session-head">
           <span class="kicker" id="ans-where"></span>
           <button class="btn small ghost" id="btn-ans-leave" title="不答了，回去（Esc）">离开 <kbd>Esc</kbd></button>
         </div>
+        <ol class="loop-steps" id="ans-steps" hidden aria-label="这道题的几步">
+          <li data-step="listen">听题</li>
+          <li data-step="answer">回答</li>
+          <li data-step="feedback">反馈</li>
+          <li data-step="repair">修</li>
+          <li data-step="retry">重答</li>
+        </ol>
         <figure class="ans-slide" id="ans-slide" hidden>
           <img class="talk-slide" id="ans-slide-img" alt="这张幻灯片">
           <figcaption id="ans-slide-focus"></figcaption>
         </figure>
         <div class="talk-focus-row"><p class="ans-question" id="ans-question"></p><span class="countdown" id="ans-count" hidden></span></div>
+        <div class="listen-row">
+          <button class="listen-pill" id="btn-ans-replay" title="再听一遍题目（空格）">
+            <span class="listen-icon" aria-hidden="true"></span>
+            <span class="listen-text"><b id="ans-listen-label">再听一遍题目</b><small>自然语速 · 题目文字默认不显示 · <kbd>空格</kbd></small></span>
+          </button>
+          <button class="link-btn" id="btn-ans-text">显示题目文字 <kbd>T</kbd></button>
+        </div>
         <ul class="talk-points" id="ans-hint" hidden></ul>
-        <div class="talk-meter" id="ans-meter" hidden>
-          <span id="ans-clock"></span>
+        <div class="answer-box" id="ans-meter" hidden>
+          <div class="answer-box-head"><span class="kicker">你的回答</span></div>
+          <div class="answer-box-line"><span class="rec-dot" aria-hidden="true"></span><span id="ans-clock"></span></div>
           <div class="level"><i id="ans-level"></i></div>
         </div>
         <div class="repair" id="ans-repair" hidden></div>
         <div class="talk-feedback" id="ans-feedback" hidden></div>
-        <p class="auto-state talk-status" id="ans-status"></p>
-        <div class="talk-actions">
-          <button class="btn" id="btn-ans-replay">重听 <kbd>空格</kbd></button>
-          <button class="btn" id="btn-ans-text">看题目 <kbd>T</kbd></button>
-          <button class="btn" id="btn-ans-hint">提示 <kbd>H</kbd></button>
-          <button class="btn" id="btn-ans-skip">换一道 <kbd>S</kbd></button>
+        <p class="auto-state talk-status" id="ans-status" role="status" aria-live="polite"></p>
+        <div class="session-actions">
           <button class="btn start" id="btn-ans-main">开始答 <kbd>⏎</kbd></button>
+          <button class="btn" id="btn-ans-alt" hidden></button>
+        </div>
+        <div class="session-aux">
+          <button class="btn small" id="btn-ans-hint">提示 <kbd>H</kbd></button>
+          <button class="btn small" id="btn-ans-skip">换一道 <kbd>S</kbd></button>
         </div>
       </div>
     </section>
