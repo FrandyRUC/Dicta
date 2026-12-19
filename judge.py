@@ -216,6 +216,19 @@ class Judge:
         out["model"] = model
         return out
 
+    def judge_cefr(self, question_text, said, metrics=None):
+        """Only the four CEFR scores, for an answer saved before scoring existed or a baseline-test
+        answer. The same rubric and model as the answer judge, so the scores are comparable."""
+        if not self.enabled:
+            raise self._missing()
+        model = self.text_model
+        prompt = f"QUESTION: {question_text}\n{_speech_lines(said, metrics)}SAID: {said}"
+        reply = self.call(prompt, self.key, model, tier=None, timeout=30, instructions=CEFR_ONLY_INSTRUCTIONS)
+        cefr = parse_cefr(_json_object(reply).get("cefr"))
+        if not cefr:
+            raise JudgeError("no CEFR scores in the reply")
+        return cefr
+
     def judge_redo(self, question, said, marks):
         """Level 4, the second answer right after the feedback: only whether the marks were fixed."""
         if not self.enabled:
@@ -361,6 +374,13 @@ If MARKS are present, include one true/false in fixed for each mark. Any English
 "cefr" is """ + CEFR_SPEC + """
 A short answer is what was asked for: do not mark it down for being short. REACTION is how many seconds he took to start speaking after the question ended; a quick, relevant start is a sign of fluency.
 A transcript cannot show punctuation, capital letters or hesitation: never judge those."""
+
+
+CEFR_ONLY_INSTRUCTIONS = """You rate the spoken English of a Chinese machine learning engineer practising for technical job interviews.
+You get QUESTION (what he was asked), maybe RATE, LONG_PAUSES and REACTION (measured while he spoke), and SAID (a speech-to-text transcript of his answer).
+Reply with one JSON object only, no code fences: {"cefr": """ + CEFR_SPEC + """}
+A short answer to a short question is fine: do not mark it down for being short.
+A transcript cannot show punctuation, capital letters or hesitation: never judge those, and ignore filler words like um unless there are so many they get in the way."""
 
 
 def _marks_text(marks):

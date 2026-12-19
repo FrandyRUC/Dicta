@@ -631,7 +631,8 @@ function levelHtml(L) {
   if (!L.ready) {
     const left = Math.max(0, L.needed - L.answers);
     return `<p class="level-big muted">—</p><p class="level-name">Estimating your level</p>` +
-      `<p class="level-note">${left} more practice round${left === 1 ? "" : "s"} needed</p>`;
+      `<p class="level-note">${left} more practice round${left === 1 ? "" : "s"} needed</p>` +
+      (L.unscored ? `<p class="level-note">${L.unscored} earlier answer${L.unscored === 1 ? "" : "s"} can be scored in My Progress</p>` : "");
   }
   return `<p class="level-big">Level ${L.level}</p><p class="level-name">${escapeHtml(L.level_name)}</p>`;
 }
@@ -2719,22 +2720,60 @@ function renderLevelCard(L) {
   const chart = L.history.length ? scoreChart(L) : "";
   if (!L.ready) {
     el.innerHTML = `<p class="card-kicker">Speaking level (CEFR estimate)</p><h3>Still estimating</h3>
-      <p class="card-text">${Math.max(0, L.needed - L.answers)} more practice round${L.needed - L.answers === 1 ? "" : "s"} (a quick-question group or a full answer) and your estimate appears here: four scores from 0 to 100 on CEFR descriptors, and where you stand against the C1 target (${L.target_score}).</p>${chart}`;
+      <p class="card-text">${Math.max(0, L.needed - L.answers)} more practice round${L.needed - L.answers === 1 ? "" : "s"} (a quick-question group, a full answer or a baseline-test answer) and your estimate appears here: four scores from 0 to 100 on CEFR descriptors, and where you stand against the C1 target (${L.target_score}).</p>
+      <div class="part-pills">${levelPills(L)}</div>${unscoredHtml(L)}${chart}`;
     return;
   }
   const dims = Object.entries(L.dimensions).map(([k, v]) => `<div class="dim">
       <div class="jbar-head"><span>${escapeHtml(L.dimension_names[k] || k)}</span><b>${v} · ${bandOf(L, v)}</b></div>
       <div class="jbar-track"><i style="width:${v}%"></i><i class="bar-marker" style="left:${L.target_score}%"></i></div></div>`).join("");
-  const partName = { quick: "Quick questions", full: "Full answers" };
-  const parts = Object.entries(L.parts || {}).map(([k, p]) =>
-    `<span class="part-pill">${partName[k]} <b>${p.score} · ${p.level}</b> <small>last ${p.results}</small></span>`).join("");
+  const parts = levelPills(L);
   const since = L.start_score ? ` · started at ${L.start_score} (${L.score >= L.start_score ? "+" : ""}${L.score - L.start_score})` : "";
   el.innerHTML = `<p class="card-kicker">Speaking level (CEFR estimate)</p>
     <h3>Level ${L.level} <small>${escapeHtml(L.level_name)} · score ${L.score}${L.to_target ? ` · ${L.to_target} to C1` : " · C1 ✓"}${since}</small></h3>
     <div class="part-pills">${parts}</div>
+    ${unscoredHtml(L)}
     ${chart}
     <div class="dims">${dims}</div>
-    <p class="jnote">Average of your last ${L.based_on} practice rounds: each full answer (first try, no hint) and each quick-question group (its answers averaged) counts once, rated by the AI judge against CEFR spoken-production descriptors. An estimate, not a certificate. Pronunciation is not included yet.</p>`;
+    <p class="jnote">Average of your last ${L.based_on} practice rounds: each full answer (first try, no hint), each quick-question group (its answers averaged) and each baseline-test answer counts once, rated by the AI judge against CEFR spoken-production descriptors. Redos, repairs and recall are left out: they come right after seeing the answer. An estimate, not a certificate. Pronunciation is shown on its own (Azure read-aloud scores).</p>`;
+}
+
+function levelPills(L) {
+  const partName = { quick: "Quick questions", full: "Full answers", test: "Baseline test" };
+  const out = Object.entries(L.parts || {}).map(([k, p]) =>
+    `<span class="part-pill">${partName[k]} <b>${p.score} · ${p.level}</b> <small>last ${p.results}</small></span>`);
+  const P = L.pronunciation;
+  if (P) {
+    out.push(`<span class="part-pill pron" title="Azure pronunciation assessment of read-aloud sentences: accuracy ${P.accuracy}, fluency ${P.fluency}, prosody ${P.prosody}. Shown on its own: there is no official way to turn these into a CEFR level.">` +
+      `Pronunciation <b>${P.score}</b> <small>Azure, last ${P.readings} readings · not in the CEFR score</small></span>`);
+  }
+  return out.join("");
+}
+
+function unscoredHtml(L) {
+  if (!L.unscored) return "";
+  return `<div class="unscored" id="unscored"><span>${L.unscored} earlier answer${L.unscored === 1 ? "" : "s"} with a transcript ${L.unscored === 1 ? "has" : "have"} no score yet. Scoring them uses the same rubric; your retest schedule is not touched.</span>
+    <button class="btn small" id="btn-score-earlier">Score them</button></div>`;
+}
+
+/* Score earlier answers one at a time (each is one call to the judge), then redraw. */
+async function scoreEarlier() {
+  const box = $("unscored");
+  if (!box || box.dataset.busy) return;
+  box.dataset.busy = "1";
+  let todo;
+  try { todo = await api("/api/level/unscored"); } catch (e) { toast(e.message); delete box.dataset.busy; return; }
+  if (!todo.judge) { toast("No judging model is configured", 3000); delete box.dataset.busy; return; }
+  let done = 0, failed = 0;
+  for (const it of todo.items) {
+    box.querySelector("span").textContent = `Scoring ${done + failed + 1} of ${todo.items.length}…`;
+    try {
+      await api("/api/level/score", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(it) });
+      done++;
+    } catch { failed++; }
+  }
+  toast(`Scored ${done}${failed ? `, ${failed} failed (try again later)` : ""}`, 3000);
+  renderProgress().catch((e) => toast(e.message));
 }
 
 /* Every result as a dot over time, with the B2 / C1 / C2 lines: is the score going up? */
@@ -2751,10 +2790,11 @@ function scoreChart(L) {
   const avg = h.map((_, i) => { const w = h.slice(Math.max(0, i - 4), i + 1); return w.reduce((a, r) => a + r.score, 0) / w.length; });
   const path = avg.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
   const dots = h.map((r, i) => `<circle cx="${x(i).toFixed(1)}" cy="${y(r.score).toFixed(1)}" r="4" class="${r.kind}">` +
-    `<title>${escapeHtml(r.day || "")} · ${r.kind === "quick" ? "quick questions" : "full answer"} · ${r.score} (${r.level})</title></circle>`).join("");
+    `<title>${escapeHtml(r.day || "")} · ${{ quick: "quick questions", full: "full answer", test: "baseline test" }[r.kind]} · ${r.score} (${r.level})</title></circle>`).join("");
   return `<figure class="score-chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Score over your practice rounds">
       ${lines}${h.length > 1 ? `<path d="${path}" class="trend"/>` : ""}${dots}</svg>
     <figcaption><span class="key-dot quick"></span>quick-question group <span class="key-dot full"></span>full answer
+      ${h.some((r) => r.kind === "test") ? `<span class="key-dot test"></span>baseline test` : ""}
       <span class="key-line"></span>average of the last five</figcaption></figure>`;
 }
 
@@ -3073,6 +3113,7 @@ function wire() {
     else if (e.target.closest("#btn-rec-quick")) startDaily("quick");
   });
   $("btn-path-all").addEventListener("click", () => switchView("path"));
+  $("prog-level").addEventListener("click", (e) => { if (e.target.closest("#btn-score-earlier")) scoreEarlier(); });
   for (const id of ["home-topics", "path-topics"]) {
     $(id).addEventListener("click", (e) => {
       const b = e.target.closest(".topic-card");

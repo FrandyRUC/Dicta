@@ -40,14 +40,19 @@ def parse_cefr(value):
     return out
 
 
-def _cefr(row):
-    if row.get("try_no") != 1 or row.get("hint"):          # a redo comes right after the feedback
-        return None
+def _loads(text):
     try:
-        v = json.loads(row["verdict"]) if row.get("verdict") else None
+        return json.loads(text) if text else None
     except (TypeError, ValueError):
         return None
-    return parse_cefr((v or {}).get("cefr"))
+
+
+def _cefr(row):
+    """A first answer's scores: from the judge's verdict, or given afterwards (the cefr column).
+    A redo (right after the feedback) or an answer after a hint shows rehearsal, not level."""
+    if row.get("try_no") != 1 or row.get("hint"):
+        return None
+    return parse_cefr(_loads(row.get("cefr"))) or parse_cefr((_loads(row.get("verdict")) or {}).get("cefr"))
 
 
 def _mean(dicts):
@@ -58,9 +63,15 @@ def _score(dims):
     return round(sum(dims.values()) / len(dims))
 
 
-def results(answer_rows, quick_rows=(), group_of=None):
-    """Oldest first: one per scored Part 2 first answer, one per Part 1 group answered on a day."""
+def results(answer_rows, quick_rows=(), group_of=None, tests=()):
+    """Oldest first: one per scored Part 2 first answer, one per Part 1 group answered on a day,
+    one per baseline-test answer."""
     out = []
+    for r in tests:
+        c = parse_cefr(_loads(r.get("cefr")))
+        if c:
+            out.append({"kind": "test", "at": r.get("created_at") or "", "day": r.get("day"), "ref": r.get("question"),
+                        "dims": c, "answers": 1})
     for r in answer_rows:
         c = _cefr(r)
         if c:
@@ -83,15 +94,15 @@ def results(answer_rows, quick_rows=(), group_of=None):
     return out
 
 
-def estimate(answer_rows, quick_rows=(), group_of=None):
+def estimate(answer_rows, quick_rows=(), group_of=None, tests=()):
     """The estimate, or how many more results it needs."""
-    scored = results(answer_rows, quick_rows, group_of)
+    scored = results(answer_rows, quick_rows, group_of, tests)
     recent = scored[-RECENT:]
     out = {"answers": len(scored), "needed": MIN_ANSWERS, "target": TARGET, "target_score": TARGET_SCORE,
            "bands": [{"level": n, "from": low} for n, low in BANDS], "dimension_names": DIMENSION_NAMES,
            "pronunciation_included": False}
     parts = {}
-    for kind in ("quick", "full"):
+    for kind in ("quick", "full", "test"):
         mine = [r for r in scored if r["kind"] == kind][-RECENT:]
         if mine:
             sc = _score(_mean([r["dims"] for r in mine]))
@@ -109,3 +120,29 @@ def estimate(answer_rows, quick_rows=(), group_of=None):
     return {**out, "ready": True, "score": score, "level": level, "level_name": BAND_NAMES[level],
             "dimensions": dims, "based_on": len(recent), "to_target": max(0, TARGET_SCORE - score),
             "start_score": _score(_mean([r["dims"] for r in first])) if len(scored) > RECENT else None}
+
+
+def unscored(answer_rows, test_rows):
+    """Saved answers with a transcript that could be scored now: first answers without a hint
+    and without scores, and baseline-test answers. [(source, id)], oldest first."""
+    out = []
+    for r in answer_rows:
+        if r.get("kind") in ("answer", "quick") and r.get("transcript") and not _cefr(r) \
+                and r.get("try_no") == 1 and not r.get("hint"):
+            out.append(("answer", r["id"]))
+    for r in test_rows:
+        if r.get("transcript") and not parse_cefr(_loads(r.get("cefr"))):
+            out.append(("assessment", r["id"]))
+    return out
+
+
+def pronunciation(rows):
+    """Azure's read-aloud scores (shadowing), summarised; shown beside the CEFR estimate, not in it:
+    there is no official mapping from these scores to CEFR."""
+    if not rows:
+        return None
+    def avg(k):
+        vals = [r[k] for r in rows if r.get(k) is not None]
+        return round(sum(vals) / len(vals)) if vals else None
+    return {"readings": len(rows), "accuracy": avg("accuracy"), "fluency": avg("fluency"), "prosody": avg("prosody"),
+            "score": avg("score")}

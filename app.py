@@ -341,6 +341,46 @@ def api_answer_progress():
                    streak=current_streak(), usage=store.usage_today(Config.USAGE_IDLE_SECONDS))
 
 
+@app.route("/api/level/unscored")
+@login_required
+def api_level_unscored():
+    """Earlier answers that have a transcript but no CEFR scores yet (docs/UNITS.md, section 62)."""
+    items = level_mod.unscored(store.answer_rows("answer") + store.answer_rows("quick"), store.assessments())
+    return jsonify(items=[{"source": src, "id": i} for src, i in items], judge=judge.enabled)
+
+
+@app.route("/api/level/score", methods=["POST"])
+@login_required
+def api_level_score():
+    """Score one earlier answer on CEFR; the verdict and the retest schedule are left as they were."""
+    body = request.get_json(silent=True) or {}
+    source, row_id = body.get("source"), body.get("id")
+    if source not in ("answer", "assessment") or not isinstance(row_id, int):
+        return jsonify(error="bad request"), 400
+    if not judge.enabled:
+        return jsonify(error="no judging model configured"), 404
+    if source == "answer":
+        row = next((r for r in store.answer_rows() if r["id"] == row_id), None)
+        item = None
+        if row and row["kind"] == "answer":
+            item = bank.get(row["ref"])
+        elif row and row["kind"] == "quick":
+            item = quick_bank.get(row["ref"])
+        text = (item or {}).get("text") or ""
+    else:
+        row = next((r for r in store.assessments() if r["id"] == row_id), None)
+        text = next((q["text"] for q in assess.QUESTIONS if row and q["id"] == row["question"]), "")
+    if not row or not row.get("transcript"):
+        return jsonify(error="no such answer with a transcript"), 404
+    try:
+        cefr = judge.judge_cefr(text, row["transcript"], {k: row.get(k) for k in ("speech_s", "long_pauses", "reaction_s")})
+    except JudgeError as exc:
+        app.logger.warning("scoring an earlier answer failed: %s", exc)
+        return jsonify(error="判断失败"), 502
+    store.set_cefr(source, row_id, cefr)
+    return jsonify(cefr=cefr)
+
+
 def _quick_group(ref):
     q = quick_bank.get(ref or "")
     return q.get("group") if q else None
@@ -384,7 +424,11 @@ def api_home():
     improvement = ({"fixed": sum(r["fixed"] for r in retests), "of": sum(r["of"] for r in retests), "retests": len(retests)}
                    if retests else None)
     last = max([r["created_at"] for r in rows + quick_rows if r.get("created_at")], default=None)
-    return jsonify(day=iso, streak=current_streak(), level=level_mod.estimate(rows, quick_rows, _quick_group),
+    tests = store.assessments()
+    level = level_mod.estimate(rows, quick_rows, _quick_group, tests)
+    level["unscored"] = len(level_mod.unscored(rows + quick_rows, tests))
+    level["pronunciation"] = level_mod.pronunciation(store.reading_scores())
+    return jsonify(day=iso, streak=current_streak(), level=level,
                    bank={"learned": learned, "total": total, "pct": round(100 * learned / total) if total else 0},
                    recommendation=rec, quick=quick, improvement=improvement, topics=topics,
                    last_practice=last, done=today in store.done_days())
@@ -1063,12 +1107,20 @@ def api_add_assessment():
             words = len(tokens(transcript))
         except STTError as exc:
             app.logger.warning("assessment transcription failed: %s", exc)
+    cefr = None
+    if transcript and judge.enabled:            # a baseline answer is the plainest evidence of level
+        try:
+            q = next(x for x in assess.QUESTIONS if x["id"] == question)
+            cefr = json.dumps(judge.judge_cefr(q["text"], transcript, {
+                "speech_s": num("speech_s"), "long_pauses": num("long_pauses", int)}))
+        except Exception as exc:                # never lose the answer over its score
+            app.logger.warning("assessment scoring failed: %s", exc)
     aid = store.add_assessment(
         run=run, question_set=assess.QUESTION_SET, question=question, filename=filename, mime=mime,
         answer_s=num("answer_s"), speech_s=num("speech_s"), pauses=num("pauses", int),
         long_pauses=num("long_pauses", int), longest_pause_s=num("longest_pause_s"),
         words=words, transcript=transcript, listens=num("listens", int),
-        text_shown=1 if request.form.get("text_shown") == "1" else 0)
+        text_shown=1 if request.form.get("text_shown") == "1" else 0, cefr=cefr)
     row = next(r for r in store.assessments() if r["id"] == aid)
     return jsonify(answer=_answer_view(row), transcribed=transcript is not None)
 

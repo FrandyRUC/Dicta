@@ -773,3 +773,9 @@ body.in-session main > section { max-width: 860px; margin: 0 auto; }
 .key-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; border: 2px solid var(--accent); margin-left: 8px; }
 .key-dot.full { background: var(--accent); }
 .key-line { width: 16px; height: 2px; background: var(--accent); display: inline-block; margin-left: 8px; }
+
+/* all evidence (docs/UNITS.md, section 62) */
+.score-chart circle.test { fill: var(--warm); }
+.key-dot.test { background: var(--warm); border-color: var(--warm); }
+.part-pill.pron { border-style: dashed; }
+.unscored { display: flex; align-items: center; gap: 12px; justify-content: space-between; background: #faf7ee; border-radius: 12px; padding: 10px 14px; margin: 0 0 14px; font-size: 14px; }
