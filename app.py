@@ -940,7 +940,17 @@ def api_answer_attempt():
         passed=None if passed is None else int(passed), judge_ms=judge_ms)
     if verdict:
         verdict["ms"] = judge_ms
-    out = dict(ok=True, passed=passed, judge=verdict, error=error, transcript=transcript, min_speech_s=min_speech_s)
+    spoken_feedback = None
+    if kind == "answer" and verdict:
+        # Speak only the single highest-priority correction; the full detail remains on screen.
+        if verdict.get("suggestions"):
+            spoken_feedback = "One thing to improve: " + verdict["suggestions"][0]["better"]
+        elif verdict.get("overall"):
+            spoken_feedback = verdict["overall"][:240]
+        if spoken_feedback:
+            _spoken_corrections.add(spoken_feedback)
+    out = dict(ok=True, passed=passed, judge=verdict, error=error, transcript=transcript,
+               min_speech_s=min_speech_s, spoken_feedback=spoken_feedback)
     if kind == "talk":
         out["min_points"] = TALK_MIN_POINTS
     elif kind in ("answer", "quick"):

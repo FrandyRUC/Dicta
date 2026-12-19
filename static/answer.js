@@ -769,6 +769,8 @@ function afterFirstAnswer(res, stats, totalMs) {
   $("ans-feedback").innerHTML = parts.join("");
   $("ans-feedback").hidden = false;
   $("ans-hint").hidden = true;
+  // Speak one priority correction; keep the full transcript and detailed marks on screen.
+  if (res.spoken_feedback) speak(res.spoken_feedback, "sentence");
   if (res.passed) { fx.pass(); celebrate("过关 ✓"); }
   ans.results.push({ id: ans.q.id, kind: ans.q.kind, passed: !!res.passed,
     marks: J ? J.suggestions.map((m) => ({ said: m.said, better: m.better })) : [], fixed: null });
