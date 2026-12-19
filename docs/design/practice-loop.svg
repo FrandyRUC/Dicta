@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="680" viewBox="0 0 1600 680">
+<style>.t{font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;fill:#202522}.h{font-size:27px;font-weight:700}.b{font-size:19px}.s{font-size:15px;fill:#6f7973}.node{fill:#fff;stroke:#dfe2db;stroke-width:2}.green{fill:#e5f0eb;stroke:#0f6b5c;stroke-width:2}.arrow{stroke:#0f6b5c;stroke-width:3;fill:none;stroke-linecap:round;stroke-linejoin:round}</style>
+<rect width="1600" height="680" fill="#f6f5f1"/><text x="60" y="65" class="t h">Dicta · Voice-first Practice Loop</text><text x="60" y="98" class="t s">The user speaks. Text is feedback support, never the primary input.</text>
+<g transform="translate(50 190)"><rect width="240" height="180" rx="18" class="node"/><text x="24" y="45" class="t s">01 · LISTEN</text><text x="24" y="88" class="t h">Hear the</text><text x="24" y="121" class="t h">question</text><text x="24" y="155" class="t s">Natural-speed TTS · replay</text></g>
+<path d="M300 280H355" class="arrow"/><path d="M345 270L355 280L345 290" class="arrow"/>
+<g transform="translate(370 190)"><rect width="240" height="180" rx="18" class="node"/><text x="24" y="45" class="t s">02 · ANSWER</text><text x="24" y="88" class="t h">Speak freely</text><text x="24" y="121" class="t h">into mic</text><text x="24" y="155" class="t s">MediaRecorder · real audio</text></g>
+<path d="M620 280H675" class="arrow"/><path d="M665 270L675 280L665 290" class="arrow"/>
+<g transform="translate(690 190)"><rect width="240" height="180" rx="18" class="node"/><text x="24" y="45" class="t s">03 · UNDERSTAND</text><text x="24" y="88" class="t h">Transcribe</text><text x="24" y="121" class="t h">and evaluate</text><text x="24" y="155" class="t s">STT · AI judge · saved attempt</text></g>
+<path d="M940 280H995" class="arrow"/><path d="M985 270L995 280L985 290" class="arrow"/>
+<g transform="translate(1010 190)"><rect width="240" height="180" rx="18" class="green"/><text x="24" y="45" class="t s">04 · FEEDBACK</text><text x="24" y="88" class="t h">Hear one</text><text x="24" y="121" class="t h">priority tip</text><text x="24" y="155" class="t s">Spoken cue + marked transcript</text></g>
+<path d="M1260 280H1315" class="arrow"/><path d="M1305 270L1315 280L1305 290" class="arrow"/>
+<g transform="translate(1330 190)"><rect width="220" height="180" rx="18" class="node"/><text x="24" y="45" class="t s">05 · REPAIR</text><text x="24" y="88" class="t h">Practise the</text><text x="24" y="121" class="t h">better phrase</text><text x="24" y="155" class="t s">Listen · shadow · say it</text></g>
+<path d="M1440 380V455H800V505" class="arrow"/><path d="M790 495L800 505L810 495" class="arrow"/>
+<g transform="translate(610 520)"><rect width="380" height="110" rx="18" class="green"/><text x="28" y="42" class="t h">06 · RETRY</text><text x="28" y="77" class="t b">Answer the same question again, unaided.</text></g>
+<path d="M610 575H500V455H170V380" class="arrow"/><text x="230" y="440" class="t s">Compare attempts · schedule later cold retest</text>
+</svg>
