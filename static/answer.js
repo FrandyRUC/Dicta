@@ -109,7 +109,7 @@ async function startTalkRecording() {
   if (gen !== talk.gen || state.view !== "talk") { stream.getTracks().forEach((t) => t.stop()); return; }
   const rec = {
     stream, chunks: [], pcm: [], pieceTexts: [], pieces: 0, gen,
-    chunked: state.stt === "openai", segmenter: createSegmenter(), started: 0, firstVoice: 0, lastVoice: 0,
+    chunked: serverStt(), segmenter: createSegmenter(), started: 0, firstVoice: 0, lastVoice: 0,
   };
   talk.rec = rec;
   talk.phase = "rec";
@@ -592,7 +592,7 @@ async function startAnsRecording() {
   if (gen !== ans.gen || state.view !== "answer") { stream.getTracks().forEach((t) => t.stop()); return; }
   const rec = {
     stream, chunks: [], pcm: [], pieceTexts: [], pieces: 0, gen,
-    chunked: state.stt === "openai", segmenter: createSegmenter(), started: 0, firstVoice: 0, lastVoice: 0,
+    chunked: serverStt(), segmenter: createSegmenter(), started: 0, firstVoice: 0, lastVoice: 0,
   };
   ans.rec = rec;
   ans.phase = "rec";

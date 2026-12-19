@@ -1,4 +1,4 @@
-"""Speech to text with OpenAI, used to score recordings.
+"""Speech to text with OpenAI or Azure, used to score recordings and to read answers.
 
 The browser's own recogniser is still used while recording (to tell when a
 sentence is finished), but it misses single short words and does not know
@@ -76,18 +76,103 @@ def openai_transcribe(blob, mime, filename, key, model, prompt, timeout=30):
     return (json.loads(raw).get("text") or "").strip()
 
 
+AZURE_SHORT_MAX_BYTES = 16000 * 2 * 55     # the short-audio API takes up to 60 s; 16 kHz 16-bit mono WAV
+AZURE_FAST_VERSION = "2024-11-15"
+
+
+def _azure_error(exc):
+    return STTError(str(exc))
+
+
+def azure_short(blob, region, key, timeout=30):
+    """A short 16 kHz WAV (the pieces sent while speaking) through Azure's short-audio REST API:
+    one round trip, about a second."""
+    url = (f"https://{region}.stt.speech.microsoft.com/speech/recognition/conversation/cognitiveservices/v1"
+           "?language=en-US&format=simple&profanity=raw")
+    try:
+        raw = _with_retries(lambda: _post(url, blob, {
+            "Ocp-Apim-Subscription-Key": key, "Accept": "application/json",
+            "Content-Type": "audio/wav; codecs=audio/pcm; samplerate=16000"}, timeout=timeout))
+    except TTSError as exc:
+        raise _azure_error(exc) from exc
+    body = json.loads(raw)
+    status = body.get("RecognitionStatus")
+    if status == "Success":
+        return (body.get("DisplayText") or "").strip()
+    if status in ("NoMatch", "InitialSilenceTimeout", "BabbleTimeout"):
+        return ""
+    raise STTError(f"Azure recognition status {status}")
+
+
+def azure_fast(blob, mime, filename, region, key, phrases=(), timeout=90):
+    """Any recording (webm, ogg, mp4, wav), any length, through Azure's fast transcription API.
+    The phrase list helps with technical terms; if the service turns it down, once more without."""
+    url = (f"https://{region}.api.cognitive.microsoft.com/speechtotext/transcriptions:transcribe"
+           f"?api-version={AZURE_FAST_VERSION}")
+
+    def send(with_phrases):
+        definition = {"locales": ["en-US"], "profanityFilterMode": "None"}
+        if with_phrases:
+            definition["phraseList"] = {"phrases": list(phrases)}
+        body, ctype = _multipart({"definition": json.dumps(definition)}, "audio", filename, mime, blob)
+        return _with_retries(lambda: _post(url, body, {"Ocp-Apim-Subscription-Key": key, "Content-Type": ctype},
+                                           timeout=timeout))
+
+    try:
+        try:
+            raw = send(bool(phrases))
+        except TTSError as exc:
+            if not phrases or exc.status != 400:
+                raise
+            raw = send(False)
+    except TTSError as exc:
+        raise _azure_error(exc) from exc
+    body = json.loads(raw)
+    combined = body.get("combinedPhrases") or []
+    return " ".join((c.get("text") or "").strip() for c in combined).strip()
+
+
 class Transcriber:
-    def __init__(self, config, call=openai_transcribe):
+    """OpenAI or Azure, as STT_PROVIDER says ("auto": OpenAI when its key is set, else Azure).
+    `call` replaces the OpenAI call in tests; `azure` the pair of Azure calls."""
+
+    def __init__(self, config, call=openai_transcribe, azure=None):
         self.config = config
         self.call = call
+        self.azure = azure or {"short": azure_short, "fast": azure_fast}
+
+    @property
+    def provider(self):
+        c = self.config
+        p = (c.STT_PROVIDER or "auto").lower()
+        azure_ok = bool(c.AZURE_SPEECH_KEY and c.AZURE_SPEECH_REGION)
+        if p == "openai":
+            return "openai" if c.OPENAI_API_KEY else None
+        if p == "azure":
+            return "azure" if azure_ok else None
+        if p == "auto":
+            return "openai" if c.OPENAI_API_KEY else ("azure" if azure_ok else None)
+        return None
 
     @property
     def enabled(self):
-        return bool(self.config.OPENAI_API_KEY) and self.config.STT_PROVIDER in ("auto", "openai")
+        return self.provider is not None
 
     def transcribe(self, blob, mime, filename, reference, timeout=30):
+        if self.provider == "azure":
+            return self._azure(blob, mime, filename, reference, timeout)
         prompt = prompt_for(reference)
         extra = {"timeout": timeout} if timeout != 30 else {}   # long answers take longer
         text = self.call(blob, mime, filename, self.config.OPENAI_API_KEY,
                          self.config.OPENAI_STT_MODEL, prompt, **extra)
         return "" if is_echo(text, prompt) else text
+
+    def _azure(self, blob, mime, filename, reference, timeout):
+        c = self.config
+        if mime in ("audio/wav", "audio/x-wav") and len(blob) <= AZURE_SHORT_MAX_BYTES:
+            try:
+                return self.azure["short"](blob, c.AZURE_SPEECH_REGION, c.AZURE_SPEECH_KEY, timeout=min(timeout, 30))
+            except STTError:
+                pass                     # the fast API takes the same audio
+        return self.azure["fast"](blob, mime, filename, c.AZURE_SPEECH_REGION, c.AZURE_SPEECH_KEY,
+                                  technical_terms(reference)[:50], timeout=max(timeout, 60))

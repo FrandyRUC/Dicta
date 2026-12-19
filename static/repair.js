@@ -94,7 +94,7 @@ async function repairShadowTry() {
 }
 
 function repairAfterShadow() {
-  if (state.stt === "openai") repairFromChinese();
+  if (serverStt()) repairFromChinese();
   else repairNext();
 }
 

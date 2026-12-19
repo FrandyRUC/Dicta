@@ -1,5 +1,6 @@
 """The AI judge for recall (docs/UNITS.md): did what was said get the meaning
-across, and how would it be said correctly? One call to the OpenAI Responses API.
+across, and how would it be said correctly? One call to the judging model: OpenAI or Claude,
+as JUDGE_PROVIDER says (llm.py).
 
 Meaning decides the pass, not the wording: a different way of saying the same
 thing is fine. The reply also carries the fewest changes that make what was said
@@ -12,6 +13,7 @@ import re
 from tts import TTSError, _post
 from translate import _output_text
 from level import parse_cefr
+import llm
 
 PASS_MEANING = 80
 
@@ -95,35 +97,74 @@ def openai_judge(prompt, key, model, timeout=20, tier=None, instructions=INSTRUC
     return out
 
 
-class Judge:
-    """The fast route first (a small model on the fastest service tier); when that
-    is refused (no access, tier not offered), the text model on the standard tier,
-    and the fast route is not tried again until the app restarts."""
+def anthropic_judge(prompt, key, model, timeout=20, tier=None, instructions=INSTRUCTIONS):
+    """The same call on Claude; `tier` has no meaning there and is ignored."""
+    try:
+        return llm.anthropic_text(prompt, key, model, instructions, timeout=timeout)
+    except TTSError as exc:
+        raise JudgeError(str(exc), status=exc.status) from exc
 
-    def __init__(self, config, call=openai_judge):
+
+class Judge:
+    """The fast route first (a small model; on OpenAI, on the fastest service tier); when
+    that is refused (no access, tier not offered), the text model on the standard tier,
+    and the fast route is not tried again until the app restarts.
+
+    `call` is used whatever the provider when given (tests); otherwise the provider's own."""
+
+    def __init__(self, config, call=None):
         self.config = config
-        self.call = call
+        self._call = call
         self.fast_ok = True
 
     @property
+    def provider(self):
+        return llm.provider(self.config)
+
+    @property
+    def call(self):
+        if self._call:
+            return self._call
+        return anthropic_judge if self.provider == "anthropic" else openai_judge
+
+    @call.setter
+    def call(self, fn):
+        self._call = fn
+
+    @property
+    def key(self):
+        return llm.key(self.config)
+
+    @property
+    def text_model(self):
+        c = self.config
+        return c.ANTHROPIC_TEXT_MODEL if self.provider == "anthropic" else c.OPENAI_TEXT_MODEL
+
+    @property
     def enabled(self):
-        return bool(self.config.OPENAI_API_KEY)
+        return bool(self.key)
+
+    def _missing(self):
+        return JudgeError(("ANTHROPIC_API_KEY" if self.provider == "anthropic" else "OPENAI_API_KEY") + " is not set")
 
     def _routes(self):
         c = self.config
-        fast = (c.OPENAI_JUDGE_MODEL, c.OPENAI_JUDGE_TIER or None)
-        slow = (c.OPENAI_TEXT_MODEL, None)
+        if self.provider == "anthropic":
+            fast, slow = (c.ANTHROPIC_FAST_MODEL, None), (c.ANTHROPIC_TEXT_MODEL, None)
+        else:
+            fast = (c.OPENAI_JUDGE_MODEL, c.OPENAI_JUDGE_TIER or None)
+            slow = (c.OPENAI_TEXT_MODEL, None)
         return [fast, slow] if self.fast_ok and fast != slow else [slow]
 
     def judge(self, target, chinese, phrases, said):
         if not self.enabled:
-            raise JudgeError("OPENAI_API_KEY is not set")
+            raise self._missing()
         prompt = _prompt(target, chinese, phrases, said)
         routes = self._routes()
         for n, (model, tier) in enumerate(routes):
             try:
                 # the fast route must be fast: if it hangs, the standard one still has time
-                reply = self.call(prompt, self.config.OPENAI_API_KEY, model, tier=tier, timeout=8 if tier else 20)
+                reply = self.call(prompt, self.key, model, tier=tier, timeout=8 if tier else 20)
             except JudgeError as exc:
                 if n == len(routes) - 1:
                     raise
@@ -141,9 +182,9 @@ class Judge:
         suggestions. A long answer: accuracy matters more than speed, so the text
         model on the standard tier."""
         if not self.enabled:
-            raise JudgeError("OPENAI_API_KEY is not set")
-        model = self.config.OPENAI_TEXT_MODEL
-        reply = self.call(talk_prompt(card, said), self.config.OPENAI_API_KEY, model, tier=None,
+            raise self._missing()
+        model = self.text_model
+        reply = self.call(talk_prompt(card, said), self.key, model, tier=None,
                           timeout=30, instructions=TALK_INSTRUCTIONS)
         out = parse_talk_reply(reply, len(card["points"]))
         out["model"] = model
@@ -154,10 +195,10 @@ class Judge:
         content in one sentence, at most two changes to the English, and whether the
         earlier marks are now right. A long answer: the text model, standard tier."""
         if not self.enabled:
-            raise JudgeError("OPENAI_API_KEY is not set")
+            raise self._missing()
         marks = list(marks)
-        model = self.config.OPENAI_TEXT_MODEL
-        reply = self.call(answer_prompt(question, marks, said, metrics), self.config.OPENAI_API_KEY, model, tier=None,
+        model = self.text_model
+        reply = self.call(answer_prompt(question, marks, said, metrics), self.key, model, tier=None,
                           timeout=30, instructions=ANSWER_INSTRUCTIONS)
         out = parse_answer_reply(reply, len(question.get("points") or []) if question["kind"] in ("design", "card") else 0, len(marks))
         out["model"] = model
@@ -165,10 +206,10 @@ class Judge:
 
     def judge_quick(self, question, said, marks=()):
         if not self.enabled:
-            raise JudgeError("OPENAI_API_KEY is not set")
-        model = self.config.OPENAI_TEXT_MODEL
+            raise self._missing()
+        model = self.text_model
         prompt = ("QUESTION: " + question["text"] + "\nMARKS:\n" + _marks_text(marks) + "\nSAID: " + said)
-        reply = self.call(prompt, self.config.OPENAI_API_KEY, model, tier=None, timeout=30,
+        reply = self.call(prompt, self.key, model, tier=None, timeout=30,
                           instructions=QUICK_INSTRUCTIONS)
         out = parse_answer_reply(reply, 0, len(marks))
         out["model"] = model
@@ -177,9 +218,9 @@ class Judge:
     def judge_redo(self, question, said, marks):
         """Level 4, the second answer right after the feedback: only whether the marks were fixed."""
         if not self.enabled:
-            raise JudgeError("OPENAI_API_KEY is not set")
-        model = self.config.OPENAI_TEXT_MODEL
-        reply = self.call(redo_prompt(question, marks, said), self.config.OPENAI_API_KEY, model, tier=None,
+            raise self._missing()
+        model = self.text_model
+        reply = self.call(redo_prompt(question, marks, said), self.key, model, tier=None,
                           timeout=30, instructions=REDO_INSTRUCTIONS)
         out = parse_redo_reply(reply, len(marks))
         out["model"] = model
