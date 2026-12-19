@@ -203,7 +203,7 @@ def test_next_offers_questions(client):
 def test_quick_attempt_records_reaction_time_and_feedback(client, monkeypatch):
     app_module, c = client
     monkeypatch.setattr(app_module.judge.config, "OPENAI_API_KEY", "k")
-    monkeypatch.setattr(app_module.judge, "judge_quick", lambda q, said, marks=(): {
+    monkeypatch.setattr(app_module.judge, "judge_quick", lambda q, said, marks=(), **kw: {
         "content_ok": True, "content_note": "答到了", "overall": "表达清楚", "corrected": "The model ranks candidates.",
         "points": [], "fixed": [1] * len(marks),
         "suggestions": [{"said": "rank the item", "better": "ranks the item", "why": "主谓一致"}],

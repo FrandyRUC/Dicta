@@ -631,7 +631,7 @@ function levelHtml(L) {
   if (!L.ready) {
     const left = Math.max(0, L.needed - L.answers);
     return `<p class="level-big muted">—</p><p class="level-name">Estimating your level</p>` +
-      `<p class="level-note">${left} more full answer${left === 1 ? "" : "s"} needed</p>`;
+      `<p class="level-note">${left} more practice round${left === 1 ? "" : "s"} needed</p>`;
   }
   return `<p class="level-big">Level ${L.level}</p><p class="level-name">${escapeHtml(L.level_name)}</p>`;
 }
@@ -674,8 +674,8 @@ async function renderHome() {
   bars.push(barRow(`Question bank learned <small>· answered well cold, twice, days apart</small>`,
     `${h.bank.learned} / ${h.bank.total} · ${h.bank.pct}%`, h.bank.pct));
   $("journey-bars").innerHTML = bars.join("") + `<p class="jnote">${L.ready
-    ? `Based on your last ${L.based_on} full answers, rated against CEFR descriptors for fluency, coherence, vocabulary and grammar. Pronunciation is not included yet.`
-    : "Your level is estimated from full answers (Part 2), rated against CEFR descriptors. It appears after 3 answers."}</p>`;
+    ? `Based on your last ${L.based_on} practice rounds (a quick-question group or a full answer each count once), rated against CEFR descriptors for fluency, coherence, vocabulary and grammar.${L.start_score ? ` You started at ${L.start_score}.` : ""} Pronunciation is not included yet.`
+    : "Your level is estimated from your answers, rated against CEFR descriptors. A quick-question group or a full answer each count once; it appears after 3."}</p>`;
   const canGo = !!(h.recommendation || h.quick);
   $("btn-continue").disabled = !canGo;
   $("btn-continue").textContent = canGo ? "Continue learning →" : "All caught up";
@@ -2716,20 +2716,46 @@ function renderLevelCard(L) {
   const el = $("prog-level");
   if (!L) { el.hidden = true; return; }
   el.hidden = false;
+  const chart = L.history.length ? scoreChart(L) : "";
   if (!L.ready) {
     el.innerHTML = `<p class="card-kicker">Speaking level (CEFR estimate)</p><h3>Still estimating</h3>
-      <p class="card-text">Answer ${Math.max(0, L.needed - L.answers)} more full question${L.needed - L.answers === 1 ? "" : "s"} (Part 2) and your estimate appears here: four scores from 0 to 100 on CEFR descriptors, and where you stand against the C1 target (${L.target_score}).</p>`;
+      <p class="card-text">${Math.max(0, L.needed - L.answers)} more practice round${L.needed - L.answers === 1 ? "" : "s"} (a quick-question group or a full answer) and your estimate appears here: four scores from 0 to 100 on CEFR descriptors, and where you stand against the C1 target (${L.target_score}).</p>${chart}`;
     return;
   }
   const dims = Object.entries(L.dimensions).map(([k, v]) => `<div class="dim">
       <div class="jbar-head"><span>${escapeHtml(L.dimension_names[k] || k)}</span><b>${v} · ${bandOf(L, v)}</b></div>
       <div class="jbar-track"><i style="width:${v}%"></i><i class="bar-marker" style="left:${L.target_score}%"></i></div></div>`).join("");
-  const hist = L.history.slice(-10).map((x) => `<span class="hist-dot" title="${escapeHtml(x.day || "")} · ${escapeHtml(x.ref || "")}" style="height:${Math.max(6, x.score)}%"></span>`).join("");
-  el.innerHTML = `<div class="level-top"><div><p class="card-kicker">Speaking level (CEFR estimate)</p>
-      <h3>Level ${L.level} <small>${escapeHtml(L.level_name)} · score ${L.score}${L.to_target ? ` · ${L.to_target} to C1` : " · C1 ✓"}</small></h3></div>
-      <div class="hist" title="Your last answers, oldest to newest">${hist}</div></div>
+  const partName = { quick: "Quick questions", full: "Full answers" };
+  const parts = Object.entries(L.parts || {}).map(([k, p]) =>
+    `<span class="part-pill">${partName[k]} <b>${p.score} · ${p.level}</b> <small>last ${p.results}</small></span>`).join("");
+  const since = L.start_score ? ` · started at ${L.start_score} (${L.score >= L.start_score ? "+" : ""}${L.score - L.start_score})` : "";
+  el.innerHTML = `<p class="card-kicker">Speaking level (CEFR estimate)</p>
+    <h3>Level ${L.level} <small>${escapeHtml(L.level_name)} · score ${L.score}${L.to_target ? ` · ${L.to_target} to C1` : " · C1 ✓"}${since}</small></h3>
+    <div class="part-pills">${parts}</div>
+    ${chart}
     <div class="dims">${dims}</div>
-    <p class="jnote">Average of your last ${L.based_on} full answers (first try, no hint), each rated by the AI judge against CEFR spoken-production descriptors. An estimate, not a certificate. Pronunciation is not included yet.</p>`;
+    <p class="jnote">Average of your last ${L.based_on} practice rounds: each full answer (first try, no hint) and each quick-question group (its answers averaged) counts once, rated by the AI judge against CEFR spoken-production descriptors. An estimate, not a certificate. Pronunciation is not included yet.</p>`;
+}
+
+/* Every result as a dot over time, with the B2 / C1 / C2 lines: is the score going up? */
+function scoreChart(L) {
+  const h = L.history, W = 640, H = 170, pad = { l: 34, r: 12, t: 10, b: 22 };
+  const lowest = Math.min(...h.map((r) => r.score));
+  const lo = Math.max(0, Math.min(55, Math.floor((lowest - 8) / 5) * 5)), hi = 100;
+  const x = (i) => pad.l + (h.length === 1 ? (W - pad.l - pad.r) / 2 : i * (W - pad.l - pad.r) / (h.length - 1));
+  const y = (v) => pad.t + (hi - Math.max(lo, Math.min(hi, v))) * (H - pad.t - pad.b) / (hi - lo);
+  const lines = [["B1", 40], ["B2", 60], ["C1", 75], ["C2", 90]].filter(([, v]) => v >= lo).map(([n, v]) =>
+    `<line x1="${pad.l}" x2="${W - pad.r}" y1="${y(v)}" y2="${y(v)}" class="${n === "C1" ? "target" : "band"}"/>` +
+    `<text x="${pad.l - 6}" y="${y(v) + 4}" text-anchor="end">${n}</text>`).join("");
+  // a running mean of the last five, the same as the estimate, so single rounds don't swing the line
+  const avg = h.map((_, i) => { const w = h.slice(Math.max(0, i - 4), i + 1); return w.reduce((a, r) => a + r.score, 0) / w.length; });
+  const path = avg.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
+  const dots = h.map((r, i) => `<circle cx="${x(i).toFixed(1)}" cy="${y(r.score).toFixed(1)}" r="4" class="${r.kind}">` +
+    `<title>${escapeHtml(r.day || "")} · ${r.kind === "quick" ? "quick questions" : "full answer"} · ${r.score} (${r.level})</title></circle>`).join("");
+  return `<figure class="score-chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Score over your practice rounds">
+      ${lines}${h.length > 1 ? `<path d="${path}" class="trend"/>` : ""}${dots}</svg>
+    <figcaption><span class="key-dot quick"></span>quick-question group <span class="key-dot full"></span>full answer
+      <span class="key-line"></span>average of the last five</figcaption></figure>`;
 }
 
 function bandOf(L, v) {

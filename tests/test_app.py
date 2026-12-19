@@ -661,3 +661,25 @@ def test_home_reports_only_saved_evidence(client, monkeypatch):
     assert seen["metrics"]["long_pauses"] == 2
     level = client.get("/api/home").get_json()["level"]
     assert level["ready"] and level["score"] == 77 and level["level"] == "C1" and level["to_target"] == 0
+
+
+def test_quick_answers_feed_the_level(client, monkeypatch):
+    """A Part 1 group's answers carry CEFR scores; the group counts once in the estimate."""
+    import app as app_module
+    monkeypatch.setattr(app_module.Config, "OPENAI_API_KEY", "test-key")
+    seen = []
+    def fake(q, said, marks=(), metrics=None):
+        seen.append(metrics)
+        return {"content_ok": True, "content_note": "", "overall": "", "corrected": said, "suggestions": [], "fixed": [],
+                "cefr": {"fluency": 70, "coherence": 66, "vocabulary": 68, "grammar": 64}}
+    monkeypatch.setattr(app_module.judge, "judge_quick", fake)
+    groups = app_module.quick_bank.groups()
+    for g in groups[:3]:
+        for q in g["questions"]:
+            r = client.post("/api/answer-attempts", data={"kind": "quick", "ref": q["id"], "try_no": "1", "hint": "0",
+                                                          "speech_s": "8", "reaction_s": "1.2", "transcript": "short answer"})
+            assert r.get_json()["judge"]["cefr"]["fluency"] == 70
+    assert seen[0]["reaction_s"] == 1.2
+    level = client.get("/api/home").get_json()["level"]
+    assert level["ready"] and level["answers"] == 3 and level["score"] == 67 and level["level"] == "B2"
+    assert level["parts"]["quick"]["results"] == 3 and "full" not in level["parts"]

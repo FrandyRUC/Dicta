@@ -341,6 +341,11 @@ def api_answer_progress():
                    streak=current_streak(), usage=store.usage_today(Config.USAGE_IDLE_SECONDS))
 
 
+def _quick_group(ref):
+    q = quick_bank.get(ref or "")
+    return q.get("group") if q else None
+
+
 @app.route("/api/home")
 @login_required
 def api_home():
@@ -379,7 +384,7 @@ def api_home():
     improvement = ({"fixed": sum(r["fixed"] for r in retests), "of": sum(r["of"] for r in retests), "retests": len(retests)}
                    if retests else None)
     last = max([r["created_at"] for r in rows + quick_rows if r.get("created_at")], default=None)
-    return jsonify(day=iso, streak=current_streak(), level=level_mod.estimate(rows),
+    return jsonify(day=iso, streak=current_streak(), level=level_mod.estimate(rows, quick_rows, _quick_group),
                    bank={"learned": learned, "total": total, "pct": round(100 * learned / total) if total else 0},
                    recommendation=rec, quick=quick, improvement=improvement, topics=topics,
                    last_practice=last, done=today in store.done_days())
@@ -948,7 +953,7 @@ def api_answer_attempt():
                 content_ok = sum(verdict["points"]) >= TALK_MIN_POINTS
                 passed = answer_passed(try_no, hint, content_ok, speech_s, TALK_MIN_SPEECH_S)
             elif kind == "quick":
-                verdict = judge.judge_quick(item, transcript, marks)
+                verdict = judge.judge_quick(item, transcript, marks, metrics={**metrics, **{"reaction_s": extra.get("reaction_s")}})
                 content_ok = verdict["content_ok"]
                 passed = try_no == 1 and bool(content_ok) and not verdict.get("suggestions") and not marks
                 for m in verdict["suggestions"]:     # the better versions and full correction can be read aloud

@@ -1322,6 +1322,27 @@ async function quickWaitAndShow() {
   quickFeedback();
 }
 
+/* CEFR band of a 0–100 score (level.py has the same cut points). */
+function cefrBand(score) {
+  return score >= 90 ? "C2" : score >= 75 ? "C1" : score >= 60 ? "B2" : score >= 40 ? "B1" : "A2";
+}
+
+/* The group's score: its answers' four CEFR scores averaged (docs/UNITS.md, section 61). */
+function quickScoreHtml(items) {
+  const scored = items.map((a) => a.res && a.res.judge && a.res.judge.cefr).filter(Boolean);
+  if (!scored.length) return "";
+  const dims = ["fluency", "coherence", "vocabulary", "grammar"];
+  const names = { fluency: "流利度", coherence: "连贯", vocabulary: "词汇", grammar: "语法" };
+  const avg = Object.fromEntries(dims.map((d) => [d, Math.round(scored.reduce((x, c) => x + c[d], 0) / scored.length)]));
+  const score = Math.round(dims.reduce((x, d) => x + avg[d], 0) / dims.length);
+  const gap = score >= 75 ? "已经到 C1 了 ✓" : `离 C1（75）还差 ${75 - score} 分`;
+  return `<div class="quick-score">
+      <div class="quick-score-main"><b>${score}</b><span>分 · ${cefrBand(score)}</span></div>
+      <div class="quick-score-side"><p>这一组的口语分（CEFR 估计，${scored.length} 题平均）· ${gap}</p>
+      <p class="quick-dims">${dims.map((d) => `${names[d]} ${avg[d]}`).join(" · ")}</p></div>
+    </div>`;
+}
+
 function quickFeedback() {
   quick.phase = "feedback";
   const marks = [];
@@ -1356,6 +1377,7 @@ function quickFeedback() {
   }
   const focus = quick.redo ? quick.focus : marks.slice(0, 2);
   const parts = [];
+  if (!quick.redo) parts.push(quickScoreHtml(quick.items));
   if (overall) parts.push(`<p class="ans-overall"><b>整体：</b>${escapeHtml(overall)}</p>`);
   if (focus.length) {
     parts.push(`<div class="quick-marks"><b>${quick.redo ? "这两处" : "这一组要改的地方（重答时重点改）"}</b>${focus.map((m) =>
