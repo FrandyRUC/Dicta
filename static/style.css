@@ -779,3 +779,54 @@ body.in-session main > section { max-width: 860px; margin: 0 auto; }
 .key-dot.test { background: var(--warm); border-color: var(--warm); }
 .part-pill.pron { border-style: dashed; }
 .unscored { display: flex; align-items: center; gap: 12px; justify-content: space-between; background: #faf7ee; border-radius: 12px; padding: 10px 14px; margin: 0 0 14px; font-size: 14px; }
+
+/* Listen & Repeat (docs/LISTEN-AND-REPEAT.md) */
+.lr-setup { background: #faf7ee; border-radius: 12px; padding: 10px 14px; font-size: 14px; margin: 0 0 14px; }
+.lr-levels { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 0 0 6px; }
+.lr-level { display: grid; gap: 4px; text-align: left; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; cursor: pointer; font: inherit; color: var(--ink); }
+.lr-level b { font-size: 16px; }
+.lr-level span { font-size: 13px; color: var(--ink); }
+.lr-level small { font-size: 12px; color: var(--muted); }
+.lr-level.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: var(--accent-soft); }
+.lr-level:disabled { opacity: .5; cursor: default; }
+.lr-level:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.lr-recent, .lr-sum-list { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 8px; }
+.lr-recent li { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; font-size: 14px; }
+.lr-recent li span { color: var(--muted); }
+.lr-recent li b { font-weight: 550; }
+.lr-plays { font-size: 13px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.lr-mine { display: flex; align-items: center; gap: 10px; margin: 10px 0; }
+.lr-reveal { background: var(--accent-soft); border-radius: 14px; padding: 12px 16px; margin: 4px 0 12px; }
+.lr-reveal .kicker, .lr-heard .kicker, .lr-pron .kicker { font-size: 12px; letter-spacing: .06em; color: var(--muted); margin-right: 6px; }
+.lr-ref { margin: 4px 0; font-size: 20px; line-height: 1.5; font-weight: 600; }
+.lr-zh { margin: 0; color: var(--muted); font-size: 15px; }
+.lr-legend { display: flex; gap: 8px; flex-wrap: wrap; font-size: 12px; margin: 0 0 6px; }
+.lr-compare { font-size: 18px; line-height: 2.1; margin: 0 0 8px; }
+.lr-w { display: inline-block; padding: 0 5px; border-radius: 6px; border-bottom: 2px solid transparent; line-height: 1.5; }
+.lr-w small { display: block; font-size: 11px; line-height: 1.2; color: var(--warm); }
+.lr-w.correct { color: var(--accent); }
+.lr-w.substitution { color: var(--warm); background: var(--bad-soft); text-decoration: line-through; text-decoration-thickness: 1px; }
+.lr-w.substitution small { text-decoration: none; }
+.lr-w.omission { color: var(--warm); border-bottom: 2px dashed var(--warm); }
+.lr-w.insertion { color: var(--muted); font-style: italic; }
+.lr-w.uncertain { color: var(--muted); background: #efeee8; border-bottom: 2px dotted var(--muted); }
+.lr-legend .lr-w { font-size: 12px; }
+.lr-heard { font-size: 14px; color: var(--ink); margin: 0 0 10px; }
+.lr-numbers { display: flex; gap: 10px; flex-wrap: wrap; margin: 4px 0 12px; }
+.lr-numbers span { display: grid; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px; font-size: 12px; color: var(--muted); min-width: 92px; }
+.lr-numbers b { font-size: 20px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.lr-focus { margin: 0 0 10px; padding-left: 0; list-style: none; display: grid; gap: 8px; }
+.lr-focus li { background: #faf7ee; border-radius: 12px; padding: 10px 14px; line-height: 1.6; }
+.lr-focus-kind { display: inline-block; font-size: 12px; font-weight: 650; color: var(--accent); background: var(--accent-soft); border-radius: 999px; padding: 1px 8px; margin-right: 8px; }
+.lr-pron { font-size: 14px; margin: 0 0 8px; }
+.lr-delta { font-size: 15px; font-weight: 600; color: var(--accent); margin: 0 0 10px; }
+.lr-sum-list li { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; }
+.lr-sum-list p { margin: 0 0 4px; }
+.lr-sum-list small { color: var(--muted); }
+@media (max-width: 700px) {
+  .lr-levels { grid-template-columns: 1fr; }
+  .lr-compare { font-size: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lr-w { transition: none; }
+}

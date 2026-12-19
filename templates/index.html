@@ -22,6 +22,7 @@
     <p class="side-label">Tools</p>
     <nav class="side-nav side-tools">
       <button class="tab" data-view="library" title="句子练习：跟读、回忆、互动表达、问题词，想练时自己来"><span class="nav-icon" aria-hidden="true">≡</span>Sentence library</button>
+      <button class="tab" data-view="listen" title="听一句、不看文字原样说回来：练听得准"><span class="nav-icon" aria-hidden="true">◐</span>Listen &amp; Repeat</button>
       <button class="tab" data-view="check" title="哪里不对劲时：把标准音、播放、麦克风、识别、评分逐项测一遍"><span class="nav-icon" aria-hidden="true">✓</span>Self-check</button>
     </nav>
     <span class="engine" id="engine" title=""></span>
@@ -403,6 +404,78 @@
       </div>
     </section>
 
+    <!-- Listen & Repeat (docs/LISTEN-AND-REPEAT.md): hear one sentence, say it back, then see it -->
+    <section id="view-listen" class="view" hidden>
+      <div id="lr-home">
+        <div class="practice-bank-head">
+          <p class="hero-kicker">Listen &amp; Repeat</p>
+          <h1>听一句，原样说回来</h1>
+          <p class="hint">每次一句：只听声音，不看文字，想听几遍都可以；然后录音，把听到的原句说一遍。提交以后才显示原句、中文和逐词对比。重听次数会记下来，但不扣分。一组 5–8 句，大约 5–8 分钟。</p>
+        </div>
+        <p class="lr-setup" id="lr-setup" hidden></p>
+        <div class="lr-levels" id="lr-levels" role="radiogroup" aria-label="难度"></div>
+        <div class="practice-filters">
+          <label>Topic
+            <select id="lr-topic"><option value="">All topics</option></select>
+          </label>
+        </div>
+        <div class="session-actions">
+          <button class="btn start" id="btn-lr-start">开始一组 <kbd>⏎</kbd></button>
+        </div>
+        <div id="lr-recent-block" hidden>
+          <h2>最近几组</h2>
+          <p class="hint">准确率只算每句第一次提交（听完、还没看原句时）的结果；看过原句后的重试单独记。</p>
+          <ul class="lr-recent" id="lr-recent"></ul>
+        </div>
+      </div>
+
+      <div class="card talk-card session-card" id="lr-run" hidden>
+        <div class="card-head session-head">
+          <span class="kicker" id="lr-where"></span>
+          <button class="btn small ghost" id="btn-lr-leave" title="结束这一组，看总结（Esc）">结束 <kbd>Esc</kbd></button>
+        </div>
+        <ol class="loop-steps" id="lr-steps" aria-label="这一句的几步">
+          <li data-step="listen">听</li>
+          <li data-step="repeat">复述</li>
+          <li data-step="feedback">对照</li>
+        </ol>
+        <div class="listen-row">
+          <button class="listen-pill" id="btn-lr-play" title="播放 / 再听一遍（空格）">
+            <span class="listen-icon" aria-hidden="true"></span>
+            <span class="listen-text"><b id="lr-play-label">播放这一句</b><small id="lr-play-sub">只放声音 · <kbd>空格</kbd></small></span>
+          </button>
+          <span class="lr-plays" id="lr-plays" aria-live="polite"></span>
+        </div>
+        <div class="answer-box" id="lr-meter" hidden>
+          <div class="answer-box-head"><span class="kicker">正在录音</span></div>
+          <div class="answer-box-line"><span class="rec-dot" aria-hidden="true"></span><span id="lr-clock">0:00</span></div>
+          <div class="level"><i id="lr-level"></i></div>
+        </div>
+        <div class="lr-mine" id="lr-mine" hidden></div>
+        <div class="talk-feedback lr-feedback" id="lr-feedback" hidden></div>
+        <p class="auto-state talk-status" id="lr-status" role="status" aria-live="polite"></p>
+        <div class="session-actions">
+          <button class="btn start" id="btn-lr-main"></button>
+          <button class="btn" id="btn-lr-alt" hidden></button>
+        </div>
+        <p class="keys">空格 播放/重听 · R 录音/停止 · P 听我的录音 · 回车 下一步 · Esc 结束</p>
+      </div>
+
+      <div id="lr-summary" hidden>
+        <div class="summary-head">
+          <h1>这一组听完了</h1>
+          <p class="hint" id="lr-sum-sub"></p>
+        </div>
+        <div class="stats" id="lr-sum-stats"></div>
+        <div class="sum-block" id="lr-sum-focus"></div>
+        <ul class="lr-sum-list" id="lr-sum-list"></ul>
+        <div class="sum-actions">
+          <button class="btn start" id="btn-lr-again">再来一组 <kbd>⏎</kbd></button>
+          <button class="btn" id="btn-lr-home">换难度 / 主题</button>
+        </div>
+      </div>
+    </section>
+
     <!-- Self-check -->
     <section id="view-check" class="view" hidden>
       <h1>自检</h1>
@@ -433,5 +506,6 @@
   <script src="{{ static_url('answer.js') }}" defer></script>
   <script src="{{ static_url('repair.js') }}" defer></script>
   <script src="{{ static_url('practice-bank.js') }}" defer></script>
+  <script src="{{ static_url('listen.js') }}" defer></script>
 </body>
 </html>

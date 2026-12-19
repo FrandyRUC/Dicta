@@ -9,6 +9,7 @@ itself, so the model is helped to spell DeepFM or MMoE but not nudged into
 "hearing" words that were not said.
 """
 
+import base64
 import json
 import re
 import uuid
@@ -102,6 +103,48 @@ def azure_short(blob, region, key, timeout=30):
     if status in ("NoMatch", "InitialSilenceTimeout", "BabbleTimeout"):
         return ""
     raise STTError(f"Azure recognition status {status}")
+
+
+AZURE_PA_MAX_BYTES = 16000 * 2 * 30     # pronunciation assessment takes at most 30 s of audio
+
+
+def azure_pronunciation(blob, region, key, reference, timeout=30):
+    """Azure pronunciation assessment of a short 16 kHz WAV against `reference`, through the
+    same short-audio REST API as azure_short plus the Pronunciation-Assessment header.
+    Returns NBest[0] (scores and per-word ErrorType / AccuracyScore), or None when Azure
+    heard no speech. Prosody is asked for; if the service turns the parameters down,
+    once more with the basic ones."""
+    url = (f"https://{region}.stt.speech.microsoft.com/speech/recognition/conversation/cognitiveservices/v1"
+           "?language=en-US&format=detailed&profanity=raw")
+
+    def send(full):
+        params = {"ReferenceText": reference, "GradingSystem": "HundredMark", "Granularity": "Phoneme",
+                  "Dimension": "Comprehensive", "EnableMiscue": "True"}
+        if full:
+            params["EnableProsodyAssessment"] = "True"
+        header = base64.b64encode(json.dumps(params).encode("utf-8")).decode("ascii")
+        return _with_retries(lambda: _post(url, blob, {
+            "Ocp-Apim-Subscription-Key": key, "Accept": "application/json",
+            "Content-Type": "audio/wav; codecs=audio/pcm; samplerate=16000",
+            "Pronunciation-Assessment": header}, timeout=timeout))
+
+    try:
+        try:
+            raw = send(True)
+        except TTSError as exc:
+            if exc.status != 400:
+                raise
+            raw = send(False)
+    except TTSError as exc:
+        raise _azure_error(exc) from exc
+    body = json.loads(raw)
+    status = body.get("RecognitionStatus")
+    if status in ("NoMatch", "InitialSilenceTimeout", "BabbleTimeout"):
+        return None
+    if status != "Success":
+        raise STTError(f"Azure recognition status {status}")
+    best = body.get("NBest") or []
+    return best[0] if best else None
 
 
 def azure_fast(blob, mime, filename, region, key, phrases=(), timeout=90):
