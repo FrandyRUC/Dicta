@@ -202,7 +202,7 @@ async function repairRecord(sentence, gen) {
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
   } catch (e) {
-    toast("拿不到麦克风权限：" + e.message, 4000);
+    toast(micProblem(e), 5000);
     return null;
   }
   if (gen !== rep.gen || !rep.active) { stream.getTracks().forEach((t) => t.stop()); return null; }

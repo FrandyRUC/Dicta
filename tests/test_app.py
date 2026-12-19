@@ -562,8 +562,26 @@ def test_answer_attempt_returns_one_spoken_priority_correction(client, monkeypat
     })
     assert response.status_code == 200
     body = response.get_json()
-    assert body["spoken_feedback"] == "One thing to improve: I work on recommendation systems."
+    assert body["spoken_feedback"] == "One thing to work on. A more natural way to say it: I work on recommendation systems."
     assert body["spoken_feedback"] in app_module._spoken_corrections
+    assert client.get("/api/tts", query_string={"text": body["spoken_feedback"]}).status_code != 403
+
+
+def test_redo_gets_a_spoken_cue_on_the_marks(client, monkeypatch):
+    """The second answer hears how many of the marked changes came across."""
+    import app as app_module
+    monkeypatch.setattr(app_module.Config, "OPENAI_API_KEY", "test-key")
+    item = app_module.bank.questions()[0]
+    monkeypatch.setattr(app_module.judge, "judge_answer", lambda question, said, marks: {
+        "content_ok": True, "overall": "", "corrected": "", "points": [], "fixed": [],
+        "suggestions": [{"column": "language", "said": "a", "better": "A better.", "why": ""},
+                        {"column": "language", "said": "b", "better": "B better.", "why": ""}]})
+    monkeypatch.setattr(app_module.judge, "judge_redo", lambda question, said, marks: {"fixed": [1, 0], "note": ""})
+    base = {"kind": "answer", "ref": item["id"], "hint": "0", "speech_s": "65", "transcript": "x"}
+    client.post("/api/answer-attempts", data={**base, "try_no": "1"})
+    body = client.post("/api/answer-attempts", data={**base, "try_no": "2"}).get_json()
+    assert len(body["marks"]) == 2 and body["passed"] is False
+    assert body["spoken_feedback"].startswith("You fixed 1 of the 2")
 
 
 def test_practice_bank_exposes_topic_and_practice_type_dimensions(client):

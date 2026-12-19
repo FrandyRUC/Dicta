@@ -44,3 +44,20 @@ def test_fast_route_first_then_falls_back_and_remembers():
 def test_fast_route_used_when_it_works():
     j = Judge(Cfg, call=lambda prompt, key, model, tier=None, **kw: REPLY)
     assert j.judge("T", "中", [], "said")["model"] == "fast-model (ultrafast)"
+
+
+def test_spoken_cue_is_english_and_names_one_priority():
+    from judge import spoken_cue
+    v = {"suggestions": [{"said": "x", "better": "First fix.", "why": "中文"}, {"said": "y", "better": "Second.", "why": ""}],
+         "overall": "整体中文说明", "fixed": []}
+    cue = spoken_cue(v, passed=False)
+    assert cue.endswith("First fix.") and "Second." not in cue
+    # no marks: never reads the Chinese overall note
+    assert spoken_cue({"suggestions": [], "overall": "整体还行"}, passed=True) == "Good answer. Nothing important to change this time."
+    assert "整体" not in spoken_cue({"suggestions": [], "overall": "整体还行"}, passed=False)
+    assert spoken_cue(None) is None
+    marks = [{"better": "a"}, {"better": "b"}]
+    assert spoken_cue({"fixed": [1, 1]}, redo=True, marks=marks) == "You fixed both. Well done."
+    assert spoken_cue({"fixed": [0, 0]}, redo=True, marks=marks).startswith("Not fixed yet")
+    assert spoken_cue({"fixed": [1]}, redo=True, marks=marks[:1]) == "You fixed it. Well done."
+    assert spoken_cue({"fixed": []}, redo=True, marks=[]) is None
