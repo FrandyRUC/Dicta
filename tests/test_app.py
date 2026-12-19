@@ -533,6 +533,39 @@ def test_recall_judged_by_meaning(client, monkeypatch):
     assert client.get("/api/tts?text=Let me clarify the requirements first.").status_code != 403
 
 
+def test_answer_attempt_returns_one_spoken_priority_correction(client, monkeypatch):
+    import app as app_module
+
+    monkeypatch.setattr(app_module.Config, "OPENAI_API_KEY", "test-key")
+    item = app_module.bank.questions()[0]
+    monkeypatch.setattr(app_module.judge, "judge_answer", lambda question, said, marks: {
+        "content_ok": True,
+        "overall": "Your explanation is clear.",
+        "corrected": said,
+        "points": [],
+        "suggestions": [{
+            "column": "language",
+            "said": "I work on recommend system",
+            "better": "I work on recommendation systems.",
+            "why": "名词 recommendation 在这里用复数 systems。",
+        }],
+        "fixed": [],
+    })
+    response = client.post("/api/answer-attempts", data={
+        "kind": "answer",
+        "ref": item["id"],
+        "try_no": "1",
+        "hint": "0",
+        "answer_s": "70",
+        "speech_s": "65",
+        "transcript": "I work on recommend system",
+    })
+    assert response.status_code == 200
+    body = response.get_json()
+    assert body["spoken_feedback"] == "One thing to improve: I work on recommendation systems."
+    assert body["spoken_feedback"] in app_module._spoken_corrections
+
+
 def test_practice_bank_exposes_topic_and_practice_type_dimensions(client):
     bank = client.get("/api/practice-bank").get_json()
     assert bank["topics"] == [
