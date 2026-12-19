@@ -1,5 +1,10 @@
 # Dicta — where things stand and what comes next
 
+## Design and implementation handoff
+
+Before implementing new UI, read `docs/AI-IMPLEMENTATION-PROMPT.md` and `docs/DESIGN-HANDOFF.md`. The visual references are `docs/design/product-overview.svg` and `docs/design/practice-loop.svg`. These define the approved visual language and voice-first interaction target; they do not replace the exercise mechanics in `UNITS.md`.
+
+
 Handoff note (updated 2026-12-17, evening). Read this first, then `docs/UNITS.md`:
 part 6 decides what daily practice and the pages hold; parts 4–5 hold the rules for
 Part 1 and Part 2. `docs/VISION.md` is the one-page why. Older documents are in
